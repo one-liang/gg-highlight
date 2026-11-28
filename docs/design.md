@@ -62,7 +62,7 @@
 - 不論哪一種：選用、捨棄、手動新增的精華片段，以及有剪輯的精華片段都保留；只有「還是候選、沒輸出過」的分析片段會被新的候選取代（調整過起訖點但沒按「選用」的候選也會被取代）。新的候選不會和保留下來的片段重疊。正在調整或要輸出的候選被取代時，影片頁結束調整、關閉輸出對話框，並提示「這個候選已被新的分析結果取代」。
 - 在里程碑 2 之前分析完成的影片（分析版本 1）顯示提示：「這支影片分析時還沒有自動找精華」，可以直接按「找精華片段」（`highlights`）或「重新分析全部」（`full`）。
 - 「逐字稿可以用」（`transcriptReady`，前端 `isTranscriptReady` 相同）：分析完成；或這次（排隊、執行或失敗的）是 `highlights`；或 `full` 失敗或被取消、但之前分析完成過（`analysis.version` 不是 null：只在分析成功時寫入，開始新的分析時不會清掉）。`full` 在 transcribe 步驟成功前失敗時舊的逐字稿還在，之後才失敗時新的逐字稿已經完整寫入；精華片段與剪輯都不受影響。
-- 規則（依序檢查）：正在排隊或分析中 → 409；`highlights` 需要逐字稿可以用 → 否則 409；`full` 時這支影片還有剪輯在排隊或輸出中 → 409（輸出會讀逐字稿）；`full` 時找不到原始影片檔 → 422（`highlights` 不需要原始檔，見「分析」；YouTube 影片不檢查，`download` 步驟會重新下載）。
+- 規則（依序檢查）：正在排隊或分析中 → 409；`highlights` 需要逐字稿可以用 → 否則 409；`full` 時這支影片還有剪輯在排隊或輸出中 → 409（輸出會讀逐字稿）；`full` 時有包含這支影片的合集剪輯在排隊或輸出中 → 409；`full` 時找不到原始影片檔 → 422（`highlights` 不需要原始檔，見「分析」；YouTube 影片不檢查，`download` 步驟會重新下載）。
 - 逐字稿可以用時，逐字稿、精華片段與剪輯照常可以看、改、輸出（「只重新找精華片段」在排隊或執行時也一樣）；不能用時（`full` 在排隊或執行中，逐字稿即將被取代；或第一次分析就失敗、還沒有逐字稿）改逐字稿、新增或調整精華片段、輸出剪輯都回 409，影片頁只顯示進度或失敗訊息。
 - 失敗時按「重試」，用同一種模式再跑一次。`full` 的重試規則和 `full` 的重新分析相同（剪輯排隊或輸出中 → 409、找不到原始影片檔 → 422）。之前分析完成過的影片 `full` 失敗或被取消時，影片頁照常顯示工作區，上方寫「重新分析失敗」（或「已取消重新分析」）與錯誤、「逐字稿、精華片段與剪輯照常可以看、改、輸出」，提供「重試」（會再重新辨識語音，覆蓋之後對逐字稿的修改）與「重新分析」（兩種都可以選）。這時原始影片檔也找不到的話，改寫成「逐字稿與精華片段照常可以看、改；原始影片檔放回原位置之前無法預覽或輸出剪輯」（「只重新找精華片段」失敗時是「逐字稿與精華片段不受影響，可以照常查看與修改」），「找不到原始影片檔」提示的最後一句是「把檔案放回原位置後重新整理這一頁，就能再預覽與輸出剪輯」；只有第一次分析就失敗（沒有工作區）時才叫使用者按「重試」。
 
@@ -143,6 +143,28 @@
   - 原比例版型：Fontsize = 短邊 × 7.5%（1080p 為 81）、黑邊 = Fontsize ÷ 14（至少 2）、左右邊界 = 寬 × 5%、下邊界 = 高 × 6%。
   - 段落被使用者改得太長（最多 200 字），或是英文大寫這類比字數估計更寬的文字，兩行放不下時，依字型實際字寬縮小那一句的字級（ASS `\fs`），讓字幕留在左右邊界內，不會超出畫面。
 - 輸出排隊、一次一支，和分析的佇列互相獨立。
+
+### 合集（Compilation）
+
+- 導覽列「合集」：列出所有合集（名稱、段數、總長、輸出過幾支、建立時間，新的在前），可以新增（名稱預設「合集 YYYY-MM-DD」，本地日期）、重新命名（最多 100 字，空白會合併）、刪除。
+- 合集裡只能放**選用**的精華片段；同一個精華片段在一個合集只能出現一次（重複加入 → 409「這個精華片段已經在合集裡」），可以同時在好幾個合集裡。
+- 順序有兩種：
+  - **依時間排序**（新合集的預設）：依影片日期、加入影片庫的時間，再依片段起點；新加入的片段自動插到該在的位置。
+  - **手動排序**：拖曳或按 ↑↓ 調整；任何一次拖曳都會改成手動，新加入的片段放最後面。按「依時間重新排序」回到依時間排序。
+- 挑選：右邊列出影片庫裡所有選用的精華片段（影片日期新的在前），可依影片、精華分數下限（80／60／40 分以上，手動片段沒有分數，只在「不限分數」時出現）、影片日期範圍篩選；日期的算法和影片庫顯示的一樣（YouTube 用上傳日期，本機檔案用本地日期）。已在合集裡的顯示「已加入」。
+- 預覽：同一個播放器切換來源影片播放片段；「連播」依合集順序一段接一段播放，播不了的影片跳過並列出。
+- YouTube 章節提示：段數少於 3，或有段落不到 10 秒時，提醒 YouTube 不會顯示章節（輸出照常產生章節時間表）。
+- 輸出合集：
+  - 選版型與是否燒錄字幕。總長 180 秒以內建議模糊背景，超過建議原比例；直式版型超過 180 秒顯示 Shorts 提醒。
+  - 直式版型 1080×1920，原比例一律 1920×1080（不是 16:9 的段落補黑邊）。任一來源超過 30 fps 就用 60 fps，否則 30 fps。每段長度取整數影格，段與段直接接上（做法見 ADR-0004）。
+  - 音訊一律 48 kHz 立體聲，每段頭尾 30 ms 淡入淡出；沒有聲音的影片那段是靜音。
+  - 字幕各段用該影片的逐字稿；`.srt` 合併成一個檔、時間從剪輯開頭算。章節時間表每段一行「時間 影片標題」（第一行 00:00，未滿一小時用 MM:SS，之後用 H:MM:SS）。
+  - 要求輸出時依序檢查：合集是空的 → 409「合集裡至少要有一段才能輸出」；有段落的影片檔找不到 → 422；有段落的影片逐字稿不能用 → 409。後兩者的訊息逐行列出每一段（「・「影片標題」0:12 – 0:40」），`data` 帶 `{ missingFile, transcriptNotReady }`（精華片段 ID），合集頁會標出那幾段。
+  - 每次輸出都是一支新的合集剪輯，記下當下的段落（快照）；之後改合集、精華片段起訖點，或移除影片，都不影響已輸出的剪輯。
+  - 和單支剪輯共用輸出佇列（依建立時間先後、一次一支）；NVENC 失敗時全部段落用 `libx264` 重做。
+  - 下載檔名：「合集名稱_版型.mp4／.srt」、「合集名稱_章節.txt」。
+- 精華片段改成不是選用（候選或捨棄）時，自動離開所有合集；`PATCH /api/highlights/:id` 回傳 `removedFromCompilations`，影片頁提示「已從 N 個合集移除」。調整起訖點時合集跟著用新的起訖點。
+- 刪除合集：先取消排隊中、中止輸出中的合集剪輯，再刪掉合集、合集剪輯紀錄與 `data/compilations/<id>/`；影片和精華片段不動。
 
 ### YouTube（里程碑 3）
 
@@ -228,6 +250,7 @@ YouTube 的「最常重播」：觀看次數夠多（大約數萬以上）的影
 - 確認後刪除：資料庫裡的影片、逐字稿、精華片段、剪輯紀錄；`data/videos/<id>/`、`data/clips/<id>/`；上傳複本；YouTube 的 `data/downloads/<id>.*`（影片檔、下載到一半的 `.part` 與分段檔、聊天室重播檔；還沒下載完、`filePath` 是 null 時也一樣）。啟動時也清掉 `data/downloads/` 裡不屬於任何影片的檔案：檔名開頭（第一個 `.` 之前）是影片 ID 格式（UUID）、但那個 ID 已不在影片庫裡的檔案；其他名稱的檔案與資料夾不動。
 - **絕不刪除**影片資料夾裡的原始錄影檔。任何刪除都只限 `data/` 之內的路徑。
 - 正在分析或輸出的工作會先被中止。
+- 合集：這支影片的精華片段會離開所有合集；已輸出的合集剪輯保留；排隊或輸出中、用到這支影片的合集剪輯會被取消（「已取消：有片段的原始影片已從影片庫移除」）。確認對話框先問 `GET /api/videos/:id/compilations`，寫出會影響幾個合集、幾支已輸出的合集剪輯會保留、幾支會被取消。
 
 ## 程式架構
 
@@ -239,7 +262,7 @@ server/api/              Nitro API routes（薄層：驗證輸入 → 呼叫 ser
 server/plugins/          啟動：開資料庫、復原中斷的工作、啟動佇列
 server/lib/config.ts     路徑與環境變數設定
 server/lib/subtitles/    逐字稿切段、OpenCC、換行、ASS/SRT（純函式）
-server/lib/media/        ffprobe/ffmpeg：probe、抽音訊、預覽、輸出剪輯、NVENC 偵測
+server/lib/media/        ffprobe/ffmpeg：probe、抽音訊、預覽、輸出剪輯與合集、NVENC 偵測
 server/lib/transcription/ 呼叫 Python CLI、解析 JSON lines 協定
 server/lib/signals/      訊號：音量（讀 WAV）、AI 片段轉成每秒的值、合成（純函式＋串流讀檔）
 server/lib/llm/          Ollama client 與「AI 讀逐字稿」（分段、提示詞、schema、驗證回應）
@@ -248,10 +271,10 @@ server/lib/youtube/      yt-dlp：命令列、執行與進度、影片資訊、�
 server/lib/db/           node:sqlite、schema、repositories
 server/lib/library/      影片資料夾、上傳、移除時可刪的檔案
 server/lib/http/         Range 檔案傳輸
-server/lib/jobs/         分析佇列、輸出佇列
+server/lib/jobs/         分析佇列、輸出佇列（單支剪輯與合集剪輯共用）
 server/lib/services.ts   把上面組起來的單例（給 API routes 用）
 shared/types/domain.ts   前後端共用型別
-shared/utils/            前後端共用的純函式（YouTube 連結解析）
+shared/utils/            前後端共用的純函式（YouTube 連結解析、合集的規格與章節時間表）
 transcriber/             Python（uv 管理）：gg-transcribe CLI
 scripts/                 start.mjs、doctor.mjs、ytdlp.mjs、fetch-fonts.mjs、setup.ps1
 tests/                   測試素材產生器、整合測試、e2e
@@ -289,6 +312,7 @@ tests/                   測試素材產生器、整合測試、e2e
 data/gg-highlight.db          SQLite
 data/videos/<videoId>/        audio.wav（分析中）、transcript.raw.json、signals.json、preview.mp4
 data/clips/<videoId>/         <clipId>.mp4、<clipId>.srt、<clipId>.ass
+data/compilations/<id>/       合集剪輯：<clipId>.mp4、<clipId>.srt；輸出中的暫存段落在 <clipId>.work/
 data/uploads/<uploadId>.<ext> 拖拉上傳的複本；<uploadId>.json 記原檔名、上傳時間與原檔的修改時間
 data/downloads/<videoId>.<ext> YouTube 下載的影片檔；<videoId>.live_chat.json 是聊天室重播
 ```
@@ -323,7 +347,7 @@ data/downloads/<videoId>.<ext> YouTube 下載的影片檔；<videoId>.live_chat.
 | --- | --- |
 | 400 | 請求格式不對：不是 JSON、欄位型別或必填欄位錯、逐字稿文字空白或超過 200 字、缺少 `X-File-Name`、沒有 YouTube 連結（「請貼上 YouTube 影片連結」）、不是 YouTube 的連結、YouTube 影片的音軌不是 0（「YouTube 影片只有一條音軌，音軌必須是 0」） |
 | 403 | 路徑不在設定的影片資料夾內（`POST /api/videos`、`POST /api/probe`） |
-| 404 | 找不到影片／精華片段／剪輯／檔案，或沒有這個 API |
+| 404 | 找不到影片／精華片段／剪輯／合集／合集剪輯／檔案，或沒有這個 API |
 | 405 | 這個 API 路徑不支援這個方法（回應帶 `Allow`；`HEAD` 視同沒有本文的 `GET`） |
 | 409 | 狀態不允許：同一路徑或同一支 YouTube 影片重複加入（「這支影片已在影片庫」）、只有 `failed` 可以重試、逐字稿不能用時不能輸出／改逐字稿／新增或調整精華片段（「只重新找精華片段」與之前分析完成過的 `full` 失敗除外，見「重新分析」）、影片資訊還沒讀取完成、重新分析或 `full` 重試的條件不符（見「重新分析」） |
 | 415 | 上傳的副檔名不是影片 |
@@ -345,11 +369,26 @@ data/downloads/<videoId>.<ext> YouTube 下載的影片檔；<videoId>.live_chat.
 | `PATCH /api/videos/:id/transcript/:idx` | body `UpdateSegmentBody` → `TranscriptSegment` |
 | `GET /api/videos/:id/highlights` | `Highlight[]`（依起點排序） |
 | `POST /api/videos/:id/highlights` | body `CreateHighlightBody` → `Highlight`（manual、selected） |
-| `PATCH /api/highlights/:id` | body `UpdateHighlightBody` → `Highlight` |
+| `PATCH /api/highlights/:id` | body `UpdateHighlightBody` → `UpdateHighlightResult`（`Highlight` 加上 `removedFromCompilations`：不再是選用時離開了幾個合集） |
 | `GET /api/videos/:id/clips` | `Clip[]`（新的在前） |
 | `POST /api/highlights/:id/clips` | body `CreateClipBody` → `Clip`（排隊） |
 | `GET /api/clips/:id/file` | 剪輯 mp4（Range；`?download=1` 時為下載，檔名「影片標題_起點_版型.mp4」） |
 | `GET /api/clips/:id/srt` | `.srt` 下載 |
+| `GET /api/highlights?status=selected` | `LibraryHighlight[]`：影片庫所有選用的精華片段（含影片標題、影片日期），影片日期新的在前；沒有 `status=selected` → 400 |
+| `GET /api/compilations` | `CompilationSummary[]`（新的在前） |
+| `POST /api/compilations` | body `CreateCompilationBody`（`name` 選填）→ `Compilation`（依時間排序、空的） |
+| `GET /api/compilations/:id` | `Compilation`（含依目前順序的 `items`） |
+| `PATCH /api/compilations/:id` | body `UpdateCompilationBody`（`name` 和／或 `order`，至少一個）→ `Compilation`；`order: 'chronological'` 是「依時間重新排序」 |
+| `DELETE /api/compilations/:id` | 依「合集」的刪除規則 → `{ ok: true }` |
+| `POST /api/compilations/:id/items` | body `AddCompilationItemBody` → `Compilation`；不是選用 → 409、已在合集裡 → 409 |
+| `DELETE /api/compilations/:id/items/:highlightId` | → `Compilation`；不在合集裡 → 404 |
+| `PUT /api/compilations/:id/order` | body `ReorderCompilationBody`（全部精華片段 ID 的新順序）→ `Compilation`（改成手動排序）；和目前內容不符 → 409 |
+| `GET /api/compilations/:id/clips` | `CompilationClip[]`（新的在前） |
+| `POST /api/compilations/:id/clips` | body `CreateClipBody` → `CompilationClip`（排隊）；檢查見「合集」（409／422） |
+| `GET /api/compilation-clips/:id/file` | 合集剪輯 mp4（Range；`?download=1` 時檔名「合集名稱_版型.mp4」） |
+| `GET /api/compilation-clips/:id/srt` | 合併的 `.srt` 下載 |
+| `GET /api/compilation-clips/:id/chapters` | 章節時間表（`text/plain`，下載檔名「合集名稱_章節.txt」） |
+| `GET /api/videos/:id/compilations` | `VideoCompilationUsage`：移除這支影片時影響幾個合集、幾支已輸出的合集剪輯、幾支排隊或輸出中的合集剪輯 |
 | `POST /api/probe` | body `{ filePath }`（必須在影片資料夾內）→ `MediaInfo` |
 | `POST /api/youtube/probe` | body `YoutubeProbeBody`（`{ url }`）→ `YoutubeInfo`；最多等 90 秒；已在影片庫的影片直接用存的資訊回答（不讀 YouTube）；錯誤見「YouTube」（400／422／502） |
 | `POST /api/uploads` | 原始 body 串流，header `X-File-Name`（encodeURIComponent 過的原檔名）、`X-File-Modified`（選填，原檔修改時間的毫秒數，影片日期；格式不對就忽略）→ `UploadResult` |
@@ -372,5 +411,5 @@ data/downloads/<videoId>.<ext> YouTube 下載的影片檔；<videoId>.live_chat.
 - 轉錄整合測試用 `Systran/faster-whisper-tiny` 在 CPU 上跑。
 - yt-dlp 一律用假的（`server/lib/youtube/test-helpers/fake-yt-dlp.mjs`，由 `GG_YTDLP_CMD` 指定）：依連結裡的影片 ID 決定情境（直播重播含聊天室與重播熱度、沒有聊天室（英文影片，`language: en-US`）、沒有重播熱度、直播中、還沒開始的直播（`-J` 以 `This live event will begin…` 失敗，同真的 yt-dlp）、私人影片、聊天室下載失敗、下載 403、重試用完（`ERROR: \r[download] Got error: …`：影片 403、聊天室 429）、下載很慢），下載時複製 `GG_FAKE_YTDLP_MEDIA` 指定的測試影片並印出進度。整合測試（`tests/integration/server.ts`）與 e2e（`playwright.config.ts`）啟動的伺服器預設都用它。雲端環境下載不了 YouTube 影片（Google 拒絕資料中心的 IP）；真的下載由使用者在 Windows 上確認。
 - 雲端開發環境沒有顯示卡：NVENC、CUDA、Breeze 的實際效果由使用者在 Windows 上確認。
-- `pnpm test:e2e`（Playwright）：啟動整個 app 走一次「加入影片 → 分析 → 改逐字稿 → 新增精華片段 → 輸出剪輯」，以及「候選精華片段 → 選用 → 輸出 → 重新分析（只重新找精華片段，保留修改與選用的片段）→ Ollama 沒有模型時只用音量 → 設定頁的 Ollama 狀態 → 舊影片的提示」，和「YouTube：貼連結 → 讀取資訊 → 下載並分析 → 候選依據列出聊天室與重播熱度 → 同一支影片再貼一次是重複 → 移除後下載檔刪除」、下載中移除（下載到一半的檔案一起刪除），與錯誤情境（播放清單、不是 YouTube、私人影片與「重試」按鈕、直播中、還沒開始的直播），以及英文影片預選英文。
+- `pnpm test:e2e`（Playwright）：啟動整個 app 走一次「加入影片 → 分析 → 改逐字稿 → 新增精華片段 → 輸出剪輯」，以及「候選精華片段 → 選用 → 輸出 → 重新分析（只重新找精華片段，保留修改與選用的片段）→ Ollama 沒有模型時只用音量 → 設定頁的 Ollama 狀態 → 舊影片的提示」，和「YouTube：貼連結 → 讀取資訊 → 下載並分析 → 候選依據列出聊天室與重播熱度 → 同一支影片再貼一次是重複 → 移除後下載檔刪除」、下載中移除（下載到一半的檔案一起刪除），與錯誤情境（播放清單、不是 YouTube、私人影片與「重試」按鈕、直播中、還沒開始的直播），以及英文影片預選英文；一次加入多支影片（依影片日期排序）；合集：新增與重新命名、用影片日期篩選挑片段、依時間排序、↓ 與拖曳改成手動排序再「依時間重新排序」、輸出原比例並下載章節時間表、影片檔不見時拒絕輸出並標出那一段、移除影片的對話框寫出對合集的影響、刪除合集。
 - Ollama 一律用假的 HTTP 伺服器（`server/lib/llm/test-helpers/fake-ollama.mjs`）：單元、整合、e2e 共用，可以模擬正常、沒有模型、連不到、回應壞掉、卡住。e2e 由 `playwright.config.ts` 啟動它（`webServer`，情境 `ok`），測試用 `POST $GG_E2E_OLLAMA_URL/__scenario` 切換情境。雲端環境不能執行真的 Ollama；實際模型的效果由使用者在 Windows 上確認。

@@ -1,8 +1,8 @@
 // Request validation (zod) with Chinese messages. Every failure becomes a 400.
 import { z } from 'zod'
 import type {
-  AddVideoBody, CreateClipBody, CreateHighlightBody, ReanalyzeBody, Settings, UpdateHighlightBody, UpdateSegmentBody,
-  YoutubeProbeBody,
+  AddCompilationItemBody, AddVideoBody, CreateClipBody, CreateCompilationBody, CreateHighlightBody, ReanalyzeBody,
+  ReorderCompilationBody, Settings, UpdateCompilationBody, UpdateHighlightBody, UpdateSegmentBody, YoutubeProbeBody,
 } from '../../../shared/types/domain'
 import { badRequest } from './errors'
 
@@ -67,6 +67,32 @@ export const settingsSchema = z.object({
 export const reanalyzeSchema = z.object({
   mode: z.enum(['full', 'highlights'], { error: '重新分析的方式必須是 full（重新辨識語音並找精華）或 highlights（只重新找精華片段）' }),
 }, { error: NOT_OBJECT }) satisfies z.ZodType<ReanalyzeBody, unknown>
+
+export const MAX_COMPILATION_NAME_CHARS = 100
+const NAME_TOO_LONG = `合集名稱最多 ${MAX_COMPILATION_NAME_CHARS} 字`
+
+const compilationName = z.string({ error: '合集名稱必須是文字' })
+  .transform(name => name.replace(/\s+/gu, ' ').trim())
+  .refine(name => [...name].length <= MAX_COMPILATION_NAME_CHARS, { error: NAME_TOO_LONG })
+
+/** POST /api/compilations; a blank name means the default one. */
+export const createCompilationSchema = z.object({
+  name: compilationName.optional(),
+}, { error: NOT_OBJECT }) satisfies z.ZodType<CreateCompilationBody, unknown>
+
+export const updateCompilationSchema = z.object({
+  name: compilationName.refine(name => name.length > 0, { error: '合集名稱不能是空的' }).optional(),
+  order: z.enum(['chronological', 'manual'], { error: '排序方式必須是 chronological（依時間）或 manual（手動）' }).optional(),
+}, { error: NOT_OBJECT })
+  .refine(body => body.name !== undefined || body.order !== undefined, { error: '沒有要修改的內容' }) satisfies z.ZodType<UpdateCompilationBody, unknown>
+
+export const addCompilationItemSchema = z.object({
+  highlightId: z.string({ error: '請指定精華片段' }).min(1, '請指定精華片段'),
+}, { error: NOT_OBJECT }) satisfies z.ZodType<AddCompilationItemBody, unknown>
+
+export const reorderCompilationSchema = z.object({
+  highlightIds: z.array(z.string({ error: '精華片段編號必須是文字' }), { error: '片段順序必須是清單' }).max(2000, '片段太多了'),
+}, { error: NOT_OBJECT }) satisfies z.ZodType<ReorderCompilationBody, unknown>
 
 export const probeSchema = z.object({
   filePath: z.string({ error: '請提供影片路徑' }).min(1, '請提供影片路徑'),

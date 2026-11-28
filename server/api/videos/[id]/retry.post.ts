@@ -1,6 +1,6 @@
 import { defineEventHandler, getRouterParam } from 'h3'
 import type { SourceVideo } from '../../../../shared/types/domain'
-import { checkReanalyze, conflict, getVideoOr404 } from '../../../lib/api'
+import { activeCompilationClipsWithVideo, checkReanalyze, conflict, getVideoOr404 } from '../../../lib/api'
 import { isFile } from '../../../lib/jobs'
 import { toSourceVideo } from '../../../lib/library'
 import { useServices } from '../../../lib/services'
@@ -20,7 +20,7 @@ export default defineEventHandler(async (event): Promise<SourceVideo> => {
   if (video.analysis.mode === 'full') {
     // A failed 'full' re-run leaves the Transcript usable, so Clips may be exporting from it now.
     const activeClips = repos.clips.listByVideo(id).filter(c => c.status === 'queued' || c.status === 'running').length
-    checkReanalyze(video, 'full', { activeClips, sourceExists })
+    checkReanalyze(video, 'full', { activeClips, activeCompilationClips: activeCompilationClipsWithVideo(repos, id), sourceExists })
   }
   analysis.enqueue(id)
   return toSourceVideo(repos.videos.get(id)!)

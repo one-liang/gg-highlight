@@ -1,6 +1,6 @@
 import { defineEventHandler, getRouterParam } from 'h3'
 import type { SourceVideo } from '../../../../shared/types/domain'
-import { checkReanalyze, getVideoOr404, parseWith, readJsonBody, reanalyzeSchema } from '../../../lib/api'
+import { activeCompilationClipsWithVideo, checkReanalyze, getVideoOr404, parseWith, readJsonBody, reanalyzeSchema } from '../../../lib/api'
 import { isFile } from '../../../lib/jobs'
 import { toSourceVideo } from '../../../lib/library'
 import { useServices } from '../../../lib/services'
@@ -18,7 +18,8 @@ export default defineEventHandler(async (event): Promise<SourceVideo> => {
   // Read again after the awaits, so the checks and the enqueue see the same state.
   const video = getVideoOr404(repos, id)
   const activeClips = repos.clips.listByVideo(id).filter(c => c.status === 'queued' || c.status === 'running').length
-  checkReanalyze(video, mode, { activeClips, sourceExists })
+  const activeCompilationClips = activeCompilationClipsWithVideo(repos, id)
+  checkReanalyze(video, mode, { activeClips, activeCompilationClips, sourceExists })
   analysis.enqueue(id, mode)
   return toSourceVideo(repos.videos.get(id)!)
 })

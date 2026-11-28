@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { SourceVideo } from '~~/shared/types/domain'
+import type { SourceVideo, VideoCompilationUsage } from '~~/shared/types/domain'
 import { isAnalysisActive } from '~/utils/labels'
 
 const props = defineProps<{ video: SourceVideo | null }>()
@@ -8,6 +8,23 @@ const emit = defineEmits<{ deleted: [id: string] }>()
 
 const notify = useNotify()
 const deleting = ref(false)
+
+/** What removing the video does to the Compilations; null until known (or when it could not be read). */
+const usage = shallowRef<VideoCompilationUsage | null>(null)
+let usageSeq = 0
+
+watch([open, () => props.video?.id], async ([isOpen, videoId]) => {
+  const seq = ++usageSeq
+  usage.value = null
+  if (!isOpen || !videoId) return
+  try {
+    const result = await apiFetch<VideoCompilationUsage>(`/api/videos/${encodeURIComponent(videoId)}/compilations`)
+    if (seq === usageSeq) usage.value = result
+  }
+  catch {
+    // the dialog still works without it; the server applies the same rules on removal
+  }
+}, { immediate: true })
 
 async function confirmDelete() {
   const video = props.video
@@ -59,6 +76,18 @@ async function confirmDelete() {
           <li v-else class="flex gap-2">
             <UIcon name="i-lucide-file-x" class="mt-0.5 size-4 shrink-0 text-warning" />
             <span>從 YouTube 下載的影片檔也會一起刪除。</span>
+          </li>
+          <li v-if="usage?.compilations" class="flex gap-2" data-testid="delete-video-compilations">
+            <UIcon name="i-lucide-layers" class="mt-0.5 size-4 shrink-0 text-warning" />
+            <span>會從 {{ usage.compilations }} 個合集移除這支影片的片段。</span>
+          </li>
+          <li v-if="usage?.compilationClips" class="flex gap-2">
+            <UIcon name="i-lucide-shield-check" class="mt-0.5 size-4 shrink-0 text-success" />
+            <span>這支影片的片段出現在 {{ usage.compilationClips }} 支已輸出的合集剪輯裡，那些剪輯<strong class="text-highlighted">會保留</strong>。</span>
+          </li>
+          <li v-if="usage?.activeCompilationClips" class="flex gap-2">
+            <UIcon name="i-lucide-circle-pause" class="mt-0.5 size-4 shrink-0 text-muted" />
+            <span>有 {{ usage.activeCompilationClips }} 支用到這支影片的合集剪輯正在排隊或輸出，會被取消。</span>
           </li>
           <li v-if="isAnalysisActive(video)" class="flex gap-2">
             <UIcon name="i-lucide-circle-pause" class="mt-0.5 size-4 shrink-0 text-muted" />

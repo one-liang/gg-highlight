@@ -115,6 +115,11 @@ export function clipsDir(config: AppConfig, videoId: string): string {
   return path.join(config.dataDir, 'clips', videoId)
 }
 
+/** Files of one Compilation's clips: <clipId>.mp4 / .srt, and <clipId>.work/ while one is exported. */
+export function compilationDir(config: AppConfig, compilationId: string): string {
+  return path.join(config.dataDir, 'compilations', compilationId)
+}
+
 /** File whose presence/time records the last yt-dlp update check (scripts/ytdlp.mjs). */
 export function ytdlpStampPath(config: AppConfig): string {
   return path.join(config.toolsDir, '.yt-dlp-checked')

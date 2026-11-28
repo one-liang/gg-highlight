@@ -15,5 +15,8 @@ export function useNotify() {
     message(title: string, description?: string) {
       toast.add({ title, description, color: 'error', icon: 'i-lucide-circle-alert' })
     },
+    info(title: string, description?: string) {
+      toast.add({ title, description, color: 'info', icon: 'i-lucide-info' })
+    },
   }
 }

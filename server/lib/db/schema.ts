@@ -121,6 +121,54 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE videos ADD COLUMN video_date TEXT;
     `,
   },
+  {
+    // Compilations (ADR-0004): new tables, clips untouched. compilation_items cascade with their
+    // Highlight (so removing a Source Video takes its Highlights out of every Compilation);
+    // compilation_clips keep a JSON snapshot of their segments and outlive the Source Videos.
+    // position only orders a 'manual' Compilation; 'chronological' sorts by Video Date and start.
+    version: 5,
+    sql: `
+      CREATE TABLE compilations (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        order_mode TEXT NOT NULL DEFAULT 'chronological' CHECK (order_mode IN ('chronological', 'manual')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX compilations_created_at ON compilations (created_at);
+
+      CREATE TABLE compilation_items (
+        compilation_id TEXT NOT NULL REFERENCES compilations (id) ON DELETE CASCADE,
+        highlight_id TEXT NOT NULL REFERENCES highlights (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        added_at TEXT NOT NULL,
+        PRIMARY KEY (compilation_id, highlight_id)
+      );
+      CREATE INDEX compilation_items_highlight ON compilation_items (highlight_id);
+
+      CREATE TABLE compilation_clips (
+        id TEXT PRIMARY KEY,
+        compilation_id TEXT NOT NULL REFERENCES compilations (id) ON DELETE CASCADE,
+        layout TEXT NOT NULL CHECK (layout IN ('blurred-background', 'center-crop', 'original')),
+        burn_subtitles INTEGER NOT NULL,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        fps INTEGER NOT NULL,
+        duration REAL NOT NULL,
+        segments_json TEXT NOT NULL,
+        chapters TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
+        progress REAL NOT NULL DEFAULT 0,
+        error TEXT,
+        file_name TEXT,
+        srt_file_name TEXT,
+        created_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+      CREATE INDEX compilation_clips_compilation ON compilation_clips (compilation_id, created_at);
+      CREATE INDEX compilation_clips_queue ON compilation_clips (status, created_at);
+    `,
+  },
 ]
 
 let savepointSeq = 0

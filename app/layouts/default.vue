@@ -9,6 +9,12 @@ const nav = computed(() => [
     active: route.path === '/' || route.path.startsWith('/videos'),
   },
   {
+    label: '合集',
+    to: '/compilations',
+    icon: 'i-lucide-layers',
+    active: route.path.startsWith('/compilations'),
+  },
+  {
     label: '設定',
     to: '/settings',
     icon: 'i-lucide-settings',

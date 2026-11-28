@@ -213,6 +213,95 @@ export interface Clip {
   finishedAt: string | null
 }
 
+/**
+ * How a Compilation orders its Highlights: 'chronological' = always by Video Date, then start (new ones
+ * go where they belong); 'manual' = the order the user dragged them into (new ones go last).
+ */
+export type CompilationOrder = 'chronological' | 'manual'
+
+/** A Compilation as the list page shows it. */
+export interface CompilationSummary {
+  id: string
+  name: string
+  order: CompilationOrder
+  itemCount: number
+  /** Sum of the Highlight lengths, seconds. */
+  durationSec: number
+  /** Compilation clips exported from it (any status). */
+  clipCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+/** A selected Highlight with what the compilation page shows about its Source Video. */
+export interface LibraryHighlight {
+  /** The Highlight id. */
+  id: string
+  videoId: string
+  videoTitle: string
+  videoDate: string
+  sourceKind: SourceKind
+  start: number
+  end: number
+  origin: HighlightOrigin
+  score: number | null
+  reason: string | null
+}
+
+export interface Compilation extends CompilationSummary {
+  /** In compilation order. Only selected Highlights. */
+  items: LibraryHighlight[]
+}
+
+/** One segment of a compilation clip, frozen when the Export was requested. */
+export interface CompilationSegment {
+  highlightId: string
+  videoId: string
+  videoTitle: string
+  start: number
+  end: number
+  /** Where this segment starts in the compilation clip, seconds. */
+  offset: number
+}
+
+/** A Clip exported from a Compilation: its segments are a snapshot, later changes don't affect it. */
+export interface CompilationClip {
+  id: string
+  compilationId: string
+  layout: Layout
+  burnSubtitles: boolean
+  /** Canvas of the clip: 1080×1920 for the vertical Layouts, 1920×1080 for 原比例. */
+  width: number
+  height: number
+  /** 60 when a source is faster than 30 fps, else 30. */
+  fps: 30 | 60
+  durationSec: number
+  segments: CompilationSegment[]
+  status: ClipStatus
+  progress: number
+  error: string | null
+  hasFile: boolean
+  hasSrt: boolean
+  createdAt: string
+  finishedAt: string | null
+}
+
+/** What removing a Source Video does to the Compilations (DeleteVideoModal). */
+export interface VideoCompilationUsage {
+  /** Compilations its Highlights are removed from. */
+  compilations: number
+  /** Finished compilation clips with a segment from it; they are kept. */
+  compilationClips: number
+  /** Queued or running compilation clips with a segment from it; they are cancelled. */
+  activeCompilationClips: number
+}
+
+/** PATCH /api/highlights/:id answer. */
+export interface UpdateHighlightResult extends Highlight {
+  /** Compilations it was removed from because it is no longer selected. */
+  removedFromCompilations: number
+}
+
 /** A file inside a Watch Folder, as listed for "加入影片". */
 export interface WatchFolderFile {
   path: string
@@ -306,4 +395,23 @@ export interface UpdateSegmentBody {
 
 export interface ReanalyzeBody {
   mode: AnalysisMode
+}
+
+export interface CreateCompilationBody {
+  /** Omitted or blank: 「合集 YYYY-MM-DD」. */
+  name?: string
+}
+
+export interface UpdateCompilationBody {
+  name?: string
+  order?: CompilationOrder
+}
+
+export interface AddCompilationItemBody {
+  highlightId: string
+}
+
+export interface ReorderCompilationBody {
+  /** Every Highlight of the Compilation, in the new order. */
+  highlightIds: string[]
 }

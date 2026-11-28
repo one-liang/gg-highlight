@@ -6,7 +6,8 @@ import { useServices } from '../../../lib/services'
 /**
  * Removes the video from the Library: stops its jobs and waits for them (a running yt-dlp download is
  * killed first), deletes its rows, then its files inside data/ (for YouTube every downloads/<id>.*,
- * partial files included, even before the download finished).
+ * partial files included, even before the download finished). Its Highlights leave every Compilation
+ * (the rows cascade); queued or running compilation clips using it are cancelled, finished ones stay.
  */
 export default defineEventHandler(async (event): Promise<{ ok: true }> => {
   const { config, repos, analysis, exports } = useServices()
