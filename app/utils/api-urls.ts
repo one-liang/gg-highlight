@@ -13,3 +13,15 @@ export function clipFileUrl(clipId: string, download = false): string {
 export function clipSrtUrl(clipId: string): string {
   return `/api/clips/${enc(clipId)}/srt`
 }
+
+export function compilationClipFileUrl(clipId: string, download = false): string {
+  return `/api/compilation-clips/${enc(clipId)}/file${download ? '?download=1' : ''}`
+}
+
+export function compilationClipSrtUrl(clipId: string): string {
+  return `/api/compilation-clips/${enc(clipId)}/srt`
+}
+
+export function compilationClipChaptersUrl(clipId: string): string {
+  return `/api/compilation-clips/${enc(clipId)}/chapters`
+}

@@ -4,15 +4,17 @@ import os from 'node:os'
 import path from 'node:path'
 import { H3Error } from 'h3'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { AnalysisMode, AnalysisStatus } from '../../../shared/types/domain'
+import type { AnalysisMode, AnalysisStatus, LibraryHighlight, MediaInfo } from '../../../shared/types/domain'
 import { startFakeOllama } from '../llm/test-helpers/fake-ollama.mjs'
 import {
-  addVideoSchema, allowedMethods, asHttpError, canTranscribe, checkHighlightRange, checkReanalyze, clipDownloadName, createClipSchema,
-  END_SLACK_SECONDS, fileNameClock, httpError, isHttpError, missingFileMessage, normalizeWatchFolders, NOT_READY_MESSAGES, ollamaInfo,
-  parseIndexParam, parseWith, reanalyzeSchema, REANALYZE_BUSY_MESSAGE, REANALYZE_CLIPS_BUSY_MESSAGE, REANALYZE_MISSING_SOURCE_MESSAGE,
-  REANALYZE_NO_TRANSCRIPT_MESSAGE, requireTranscriptReady, safeFileNamePart, settingsSchema, titleFromFileName, transcriptReady,
-  unreadableVideo, updateHighlightSchema, updateSegmentSchema, YOUTUBE_AUDIO_TRACK_MESSAGE, YOUTUBE_URL_REQUIRED_MESSAGE,
-  youtubeProbeSchema,
+  addCompilationItemSchema, addVideoSchema, allowedMethods, asHttpError, canTranscribe, chaptersDownloadName, checkHighlightRange,
+  checkReanalyze, clipDownloadName, COMPILATION_EMPTY_MESSAGE, compilationDownloadName, compilationExportError, compilationSnapshot,
+  createClipSchema, createCompilationSchema, END_SLACK_SECONDS, type ExportCheck, fileNameClock, httpError, isActive, isHttpError,
+  MAX_COMPILATION_NAME_CHARS, missingFileMessage, normalizeWatchFolders, NOT_READY_MESSAGES, ollamaInfo, parseIndexParam, parseWith,
+  reanalyzeSchema, REANALYZE_BUSY_MESSAGE, REANALYZE_CLIPS_BUSY_MESSAGE, REANALYZE_COMPILATION_CLIPS_BUSY_MESSAGE,
+  REANALYZE_MISSING_SOURCE_MESSAGE, REANALYZE_NO_TRANSCRIPT_MESSAGE, reorderCompilationSchema, requireTranscriptReady, safeFileNamePart,
+  settingsSchema, titleFromFileName, transcriptReady, unreadableVideo, updateCompilationSchema, updateHighlightSchema, updateSegmentSchema,
+  YOUTUBE_AUDIO_TRACK_MESSAGE, YOUTUBE_URL_REQUIRED_MESSAGE, youtubeProbeSchema,
 } from '.'
 
 function statusOf(fn: () => unknown): { statusCode: number, statusMessage: string } {
@@ -315,6 +317,172 @@ describe('re-analysis rules', () => {
       expect(statusOf(() => parseWith(reanalyzeSchema, bad)).statusMessage).toBe('重新分析的方式必須是 full（重新辨識語音並找精華）或 highlights（只重新找精華片段）')
     }
     expect(statusOf(() => parseWith(reanalyzeSchema, null)).statusCode).toBe(400)
+  })
+})
+
+describe('compilation validation', () => {
+  const NOT_OBJECT = { statusCode: 400, statusMessage: '請求內容必須是 JSON 物件' }
+
+  it('createCompilationSchema: the name is optional, whitespace collapsed; blank means the default name', () => {
+    expect(parseWith(createCompilationSchema, {})).toEqual({})
+    expect(parseWith(createCompilationSchema, { name: '  週末\t精華\n  合集 ' })).toEqual({ name: '週末 精華 合集' })
+    expect(parseWith(createCompilationSchema, { name: '   ' })).toEqual({ name: '' })
+    expect(statusOf(() => parseWith(createCompilationSchema, { name: 3 }))).toEqual({ statusCode: 400, statusMessage: '合集名稱必須是文字' })
+    expect(statusOf(() => parseWith(createCompilationSchema, null))).toEqual(NOT_OBJECT)
+  })
+
+  it('limits the name to 100 characters (code points, after collapsing)', () => {
+    expect(MAX_COMPILATION_NAME_CHARS).toBe(100)
+    expect(parseWith(createCompilationSchema, { name: '精'.repeat(100) }).name).toBe('精'.repeat(100))
+    expect(parseWith(createCompilationSchema, { name: '😀'.repeat(100) }).name).toBe('😀'.repeat(100))
+    expect(parseWith(createCompilationSchema, { name: `  ${'a'.repeat(100)}    ` }).name).toBe('a'.repeat(100))
+    const tooLong = { statusCode: 400, statusMessage: '合集名稱最多 100 字' }
+    expect(statusOf(() => parseWith(createCompilationSchema, { name: '精'.repeat(101) }))).toEqual(tooLong)
+    expect(statusOf(() => parseWith(updateCompilationSchema, { name: '精'.repeat(101) }))).toEqual(tooLong)
+  })
+
+  it('updateCompilationSchema: a non-empty name and/or an order, at least one of them', () => {
+    expect(parseWith(updateCompilationSchema, { name: ' 新 名稱 ' })).toEqual({ name: '新 名稱' })
+    expect(parseWith(updateCompilationSchema, { order: 'manual' })).toEqual({ order: 'manual' })
+    expect(parseWith(updateCompilationSchema, { name: 'x', order: 'chronological' })).toEqual({ name: 'x', order: 'chronological' })
+    expect(statusOf(() => parseWith(updateCompilationSchema, {}))).toEqual({ statusCode: 400, statusMessage: '沒有要修改的內容' })
+    expect(statusOf(() => parseWith(updateCompilationSchema, { name: ' \n ' }))).toEqual({ statusCode: 400, statusMessage: '合集名稱不能是空的' })
+    expect(statusOf(() => parseWith(updateCompilationSchema, { order: 'random' })))
+      .toEqual({ statusCode: 400, statusMessage: '排序方式必須是 chronological（依時間）或 manual（手動）' })
+    expect(statusOf(() => parseWith(updateCompilationSchema, null))).toEqual(NOT_OBJECT)
+  })
+
+  it('addCompilationItemSchema needs a Highlight id', () => {
+    expect(parseWith(addCompilationItemSchema, { highlightId: 'h1' })).toEqual({ highlightId: 'h1' })
+    for (const bad of [{}, { highlightId: '' }, { highlightId: 5 }]) {
+      expect(statusOf(() => parseWith(addCompilationItemSchema, bad)), JSON.stringify(bad)).toEqual({ statusCode: 400, statusMessage: '請指定精華片段' })
+    }
+    expect(statusOf(() => parseWith(addCompilationItemSchema, null))).toEqual(NOT_OBJECT)
+  })
+
+  it('reorderCompilationSchema takes a list of up to 2000 ids', () => {
+    expect(parseWith(reorderCompilationSchema, { highlightIds: ['b', 'a'] })).toEqual({ highlightIds: ['b', 'a'] })
+    expect(parseWith(reorderCompilationSchema, { highlightIds: [] })).toEqual({ highlightIds: [] })
+    expect(parseWith(reorderCompilationSchema, { highlightIds: Array.from({ length: 2000 }, (_, i) => `h${i}`) }).highlightIds).toHaveLength(2000)
+    expect(statusOf(() => parseWith(reorderCompilationSchema, {}))).toEqual({ statusCode: 400, statusMessage: '片段順序必須是清單' })
+    expect(statusOf(() => parseWith(reorderCompilationSchema, { highlightIds: 'a' }))).toEqual({ statusCode: 400, statusMessage: '片段順序必須是清單' })
+    expect(statusOf(() => parseWith(reorderCompilationSchema, { highlightIds: ['a', 1] }))).toEqual({ statusCode: 400, statusMessage: '精華片段編號必須是文字' })
+    expect(statusOf(() => parseWith(reorderCompilationSchema, { highlightIds: Array.from({ length: 2001 }, (_, i) => `h${i}`) })))
+      .toEqual({ statusCode: 400, statusMessage: '片段太多了' })
+  })
+})
+
+describe('compilation export rules', () => {
+  function item(id: string, videoId: string, videoTitle: string, start: number, end: number): LibraryHighlight {
+    return { id, videoId, videoTitle, videoDate: '2026-11-20T00:00:00.000Z', sourceKind: 'upload', start, end, origin: 'analysis', score: 0.8, reason: null }
+  }
+
+  function check(entry: LibraryHighlight, fileExists = true, ready = true): ExportCheck {
+    return { item: entry, fileExists, transcriptReady: ready }
+  }
+
+  function media(fps: number): MediaInfo {
+    return { durationSec: 600, width: 1920, height: 1080, fps, videoCodec: 'h264', container: 'mov,mp4,m4a,3gp,3g2,mj2', audioTracks: [] }
+  }
+
+  const a = item('h1', 'v1', '週一直播', 10, 12.5)
+  const b = item('h2', 'v2', '週二直播', 65.4, 80.9)
+  const c = item('h3', 'v1', '週一直播', 100, 115)
+
+  it('compilationExportError: 409 for an empty Compilation, null when every item can be exported', () => {
+    const empty = compilationExportError([])!
+    expect(empty.statusCode).toBe(409)
+    expect(empty.statusMessage).toBe(COMPILATION_EMPTY_MESSAGE)
+    expect(COMPILATION_EMPTY_MESSAGE).toBe('合集裡至少要有一段才能輸出')
+    expect(compilationExportError([check(a), check(b)])).toBeNull()
+  })
+
+  it('compilationExportError: 409 listing the items without a usable Transcript', () => {
+    const err = compilationExportError([check(a), check(b, true, false)])!
+    expect(err.statusCode).toBe(409)
+    expect(err.statusMessage).toBe('有 1 段的影片還沒有可用的逐字稿：\n・「週二直播」1:05 – 1:20')
+    expect(err.data).toEqual({ missingFile: [], transcriptNotReady: ['h2'] })
+  })
+
+  it('compilationExportError: 422 when any video file is missing, missing files listed first', () => {
+    const err = compilationExportError([check(a, false), check(b, true, false), check(c, false, false)])!
+    expect(err.statusCode).toBe(422)
+    expect(err.statusMessage).toBe([
+      '有 2 段找不到影片檔：',
+      '・「週一直播」0:10 – 0:12',
+      '・「週一直播」1:40 – 1:55',
+      '有 2 段的影片還沒有可用的逐字稿：',
+      '・「週二直播」1:05 – 1:20',
+      '・「週一直播」1:40 – 1:55',
+    ].join('\n'))
+    expect(err.data).toEqual({ missingFile: ['h1', 'h3'], transcriptNotReady: ['h2', 'h3'] })
+  })
+
+  it('compilationSnapshot: 60 fps when a source is faster than 30, offsets in whole frames, the canvas of the Layout and the chapters', () => {
+    const fpsOf: Record<string, number> = { v1: 30, v2: 59.94 }
+    const snapshot = compilationSnapshot('cmp1', [a, b, c], videoId => media(fpsOf[videoId]!), { layout: 'original', burnSubtitles: false })
+    // 2.5 s = 150 frames, 15.5 s = 930 frames, 15 s = 900 frames at 60 fps
+    expect(snapshot).toEqual({
+      compilationId: 'cmp1',
+      layout: 'original',
+      burnSubtitles: false,
+      width: 1920,
+      height: 1080,
+      fps: 60,
+      durationSec: 1980 / 60,
+      segments: [
+        { highlightId: 'h1', videoId: 'v1', videoTitle: '週一直播', start: 10, end: 12.5, offset: 0 },
+        { highlightId: 'h2', videoId: 'v2', videoTitle: '週二直播', start: 65.4, end: 80.9, offset: 150 / 60 },
+        { highlightId: 'h3', videoId: 'v1', videoTitle: '週一直播', start: 100, end: 115, offset: 1080 / 60 },
+      ],
+      chapters: '00:00 週一直播\n00:02 週二直播\n00:18 週一直播\n',
+    })
+  })
+
+  it('compilationSnapshot: 30 fps and the vertical canvas; a video without MediaInfo counts as 30 fps', () => {
+    const short = item('h4', 'v3', '短片', 0, 1.51)
+    const snapshot = compilationSnapshot('cmp2', [short, a], videoId => (videoId === 'v1' ? media(25) : null), { layout: 'center-crop', burnSubtitles: true })
+    expect(snapshot).toMatchObject({ compilationId: 'cmp2', layout: 'center-crop', burnSubtitles: true, width: 1080, height: 1920, fps: 30 })
+    // 1.51 s rounds to 45 frames at 30 fps
+    expect(snapshot.segments.map(s => s.offset)).toEqual([0, 45 / 30])
+    expect(snapshot.durationSec).toBe(120 / 30)
+    expect(snapshot.chapters).toBe('00:00 短片\n00:01 週一直播\n')
+  })
+
+  it('isActive: queued and running compilation clips', () => {
+    expect(isActive({ status: 'queued' })).toBe(true)
+    expect(isActive({ status: 'running' })).toBe(true)
+    expect(isActive({ status: 'done' })).toBe(false)
+    expect(isActive({ status: 'failed' })).toBe(false)
+  })
+
+  it('download names: 合集名稱_版型 and 合集名稱_章節.txt, unsafe characters replaced, 合集 when the name is unusable', () => {
+    expect(compilationDownloadName('週末 精華', 'original', '.mp4')).toBe('週末 精華_原比例.mp4')
+    expect(compilationDownloadName('a/b:c', 'center-crop', '.srt')).toBe('a_b_c_置中裁切.srt')
+    expect(compilationDownloadName('   ', 'blurred-background', '.mp4')).toBe('合集_模糊背景.mp4')
+    expect(chaptersDownloadName('合集 2026-11-28')).toBe('合集 2026-11-28_章節.txt')
+    expect(chaptersDownloadName('...')).toBe('合集_章節.txt')
+    expect(safeFileNamePart('tab\there\u0007', '合集')).toBe('tab_here_')
+    expect(safeFileNamePart('', '合集')).toBe('合集')
+    expect(safeFileNamePart('')).toBe('剪輯')
+  })
+})
+
+describe('re-analysis with compilation clips', () => {
+  const video = { analysis: { status: 'done' as AnalysisStatus, mode: 'full' as AnalysisMode, version: 1 } }
+
+  it('a full re-analysis waits for queued or running compilation clips that use the video; highlights-only does not', () => {
+    expect(REANALYZE_COMPILATION_CLIPS_BUSY_MESSAGE).toBe('有包含這支影片的合集剪輯在排隊或輸出中，請等輸出完成再重新辨識語音')
+    expect(statusOf(() => checkReanalyze(video, 'full', { activeClips: 0, activeCompilationClips: 1, sourceExists: true })))
+      .toEqual({ statusCode: 409, statusMessage: REANALYZE_COMPILATION_CLIPS_BUSY_MESSAGE })
+    expect(() => checkReanalyze(video, 'highlights', { activeClips: 0, activeCompilationClips: 3, sourceExists: true })).not.toThrow()
+    expect(() => checkReanalyze(video, 'full', { activeClips: 0, activeCompilationClips: 0, sourceExists: true })).not.toThrow()
+    expect(() => checkReanalyze(video, 'full', { activeClips: 0, sourceExists: true })).not.toThrow()
+  })
+
+  it('names the video\'s own clips first when both are busy', () => {
+    expect(statusOf(() => checkReanalyze(video, 'full', { activeClips: 1, activeCompilationClips: 1, sourceExists: true })))
+      .toEqual({ statusCode: 409, statusMessage: REANALYZE_CLIPS_BUSY_MESSAGE })
   })
 })
 

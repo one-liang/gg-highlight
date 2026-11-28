@@ -26,7 +26,7 @@ export interface WorkerOptions<J> {
   name: string
   /** Picks the next job to run (synchronously, from the database), or null when idle. */
   next: () => J | null
-  /** Video the job belongs to, for cancel(videoId). */
+  /** Video (or other owner, e.g. a Compilation) the job belongs to, for cancel(owner). */
   ownerOf: (job: J) => string
   /** Runs one job. It records its own result; a throw here is only logged. */
   run: (job: J, signal: AbortSignal) => Promise<void>
@@ -113,10 +113,16 @@ export class SerialWorker<J> {
 
   /** Aborts the running job if it belongs to this video, and waits until it has finished. */
   async cancel(owner: string): Promise<void> {
+    await this.cancelWhere((_job, jobOwner) => jobOwner === owner)
+  }
+
+  /** Aborts the running job if `match` says so, and waits until it has finished. Returns the job it aborted, or null. */
+  async cancelWhere(match: (job: J, owner: string) => boolean): Promise<J | null> {
     const current = this.current
-    if (!current || current.owner !== owner) return
+    if (!current || !match(current.job, current.owner)) return null
     if (!current.controller.signal.aborted) current.controller.abort(new JobAbort('cancel'))
     await current.done
+    return current.job
   }
 
   async stop(): Promise<void> {

@@ -26,3 +26,12 @@ export type { EncoderFallbackOptions } from './encoder'
 export { escapeFilterPath, escapeFilterValue } from './escape'
 
 export { buildExportArgs, buildFilterGraph, exportClip, fontsReady, outputSizeFor } from './export'
+
+/**
+ * exportCompilation: every segment encoded alone to the compilation spec (.mov, h264 + PCM), then joined
+ * with the concat demuxer (video copied, audio encoded to AAC once). ADR-0004.
+ */
+export {
+  AUDIO_FADE_SECONDS, buildConcatArgs, buildSegmentArgs, buildSegmentFilterGraph, concatListText, exportCompilation, segmentFileName,
+} from './compilation'
+export type { CompilationJob, CompilationSegmentInput } from './compilation'

@@ -21,10 +21,13 @@ export const REANALYZE_BUSY_MESSAGE = '這支影片正在排隊或分析中，�
 export const REANALYZE_NO_TRANSCRIPT_MESSAGE = '這支影片還沒有逐字稿，只能選「重新辨識語音並找精華」'
 export const REANALYZE_CLIPS_BUSY_MESSAGE = '這支影片還有剪輯在排隊或輸出中，請等輸出完成再重新辨識語音'
 export const REANALYZE_MISSING_SOURCE_MESSAGE = '找不到原始影片檔，無法重新辨識語音'
+export const REANALYZE_COMPILATION_CLIPS_BUSY_MESSAGE = '有包含這支影片的合集剪輯在排隊或輸出中，請等輸出完成再重新辨識語音'
 
 export interface ReanalyzeContext {
   /** Clips of this video that are queued or running (an Export reads the Transcript). */
   activeClips: number
+  /** Queued or running compilation clips with a segment of this video (they read its Transcript too). */
+  activeCompilationClips?: number
   /** The source file is on disk ('full' transcribes it again). */
   sourceExists: boolean
 }
@@ -49,6 +52,7 @@ export function checkReanalyze(video: WithAnalysis & { sourceKind?: SourceKind }
     return
   }
   if (ctx.activeClips > 0) throw conflict(REANALYZE_CLIPS_BUSY_MESSAGE)
+  if ((ctx.activeCompilationClips ?? 0) > 0) throw conflict(REANALYZE_COMPILATION_CLIPS_BUSY_MESSAGE)
   if (!canTranscribe(video, ctx.sourceExists)) throw unprocessable(REANALYZE_MISSING_SOURCE_MESSAGE)
 }
 

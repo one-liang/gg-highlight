@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipFileUrl, clipSrtUrl, videoMediaUrl } from './api-urls'
+import { clipFileUrl, clipSrtUrl, compilationClipChaptersUrl, compilationClipFileUrl, compilationClipSrtUrl, videoMediaUrl } from './api-urls'
 
 describe('api urls', () => {
   it('builds file endpoints', () => {
@@ -7,6 +7,10 @@ describe('api urls', () => {
     expect(clipFileUrl('c1')).toBe('/api/clips/c1/file')
     expect(clipFileUrl('c1', true)).toBe('/api/clips/c1/file?download=1')
     expect(clipSrtUrl('c1')).toBe('/api/clips/c1/srt')
+    expect(compilationClipFileUrl('k1')).toBe('/api/compilation-clips/k1/file')
+    expect(compilationClipFileUrl('k1', true)).toBe('/api/compilation-clips/k1/file?download=1')
+    expect(compilationClipSrtUrl('k1')).toBe('/api/compilation-clips/k1/srt')
+    expect(compilationClipChaptersUrl('k1')).toBe('/api/compilation-clips/k1/chapters')
   })
 
   it('encodes ids', () => {

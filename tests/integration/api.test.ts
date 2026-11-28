@@ -1,11 +1,13 @@
 // API tests against the real Nitro build, with the fake transcriber, the fake Ollama and real ffmpeg.
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type {
-  Clip, Highlight, MediaInfo, Settings, SourceVideo, SystemInfo, TranscriptSegment, UploadResult, WatchFolderFile, YoutubeInfo,
+  Clip, Compilation, CompilationClip, CompilationSummary, Highlight, LibraryHighlight, MediaInfo, Settings, SourceVideo, SystemInfo,
+  TranscriptSegment, UpdateHighlightResult, UploadResult, VideoCompilationUsage, WatchFolderFile, YoutubeInfo,
 } from '../../shared/types/domain'
 import { NOT_YOUTUBE_MESSAGE, PLAYLIST_OR_CHANNEL_MESSAGE } from '../../shared/utils/youtube-url'
 import { type FakeOllama, startFakeOllama } from '../../server/lib/llm/test-helpers/fake-ollama.mjs'
@@ -825,6 +827,221 @@ describe('failure, retry and removal', () => {
     // The queue still works afterwards.
     const next = await api<SourceVideo>(base, 'POST', '/api/videos', { sourceKind: 'watch-folder', filePath: mkvPath, language: 'en', audioTrack: 1 })
     expect((await waitForAnalysis(next.body.id)).analysis.status).toBe('done')
+    expect(server.output()).not.toMatch(/工作意外失敗|unhandled/i)
+  })
+})
+
+describe('compilations', () => {
+  let videoA: SourceVideo
+  let videoB: SourceVideo
+  let a1: Highlight
+  let a2: Highlight
+  let a3: Highlight
+  let b1: Highlight
+  let compilation: Compilation
+  let clip: CompilationClip
+  let pathA: string
+  let pathB: string
+
+  async function addVideo(file: string, mtime: Date): Promise<SourceVideo> {
+    await fsp.utimes(file, mtime, mtime)
+    const added = await api<SourceVideo>(base, 'POST', '/api/videos', { sourceKind: 'watch-folder', filePath: file, language: 'en', audioTrack: 0 })
+    expect(added.status).toBe(200)
+    const done = await waitForAnalysis(added.body.id)
+    expect(done.analysis.status).toBe('done')
+    return done
+  }
+
+  async function addHighlight(video: SourceVideo, start: number, end: number): Promise<Highlight> {
+    const res = await api<Highlight>(base, 'POST', `/api/videos/${video.id}/highlights`, { start, end })
+    expect(res.status).toBe(200)
+    return res.body
+  }
+
+  const ids = (c: Compilation) => c.items.map(i => i.id)
+
+  it('lists the selected Highlights of the whole Library, newest Video Date first', async () => {
+    await fsp.rm(failMarker, { force: true })
+    expect((await api(base, 'PUT', '/api/settings', { watchFolders: [watchDir] })).status).toBe(200)
+    pathA = path.join(watchDir, '合集 甲.mp4')
+    pathB = path.join(watchDir, '合集 乙.mp4')
+    await fsp.copyFile(fixtures().sampleEnMp4, pathA)
+    await fsp.copyFile(fixtures().verticalMp4, pathB)
+    videoA = await addVideo(pathA, new Date('2026-01-01T10:00:00Z'))
+    videoB = await addVideo(pathB, new Date('2026-02-01T10:00:00Z'))
+    a1 = await addHighlight(videoA, 1, 3)
+    a2 = await addHighlight(videoA, 5, 7.5)
+    a3 = await addHighlight(videoA, 8, 9)
+    b1 = await addHighlight(videoB, 0.5, 2)
+    expect((await api<Highlight>(base, 'PATCH', `/api/highlights/${a3.id}`, { status: 'dismissed' })).body.status).toBe('dismissed')
+
+    expect((await api(base, 'GET', '/api/highlights')).status).toBe(400)
+    const res = await api<LibraryHighlight[]>(base, 'GET', '/api/highlights?status=selected')
+    expect(res.status).toBe(200)
+    const ours = res.body.filter(h => h.videoId === videoA.id || h.videoId === videoB.id)
+    expect(ours.map(h => h.id)).toEqual([b1.id, a1.id, a2.id])
+    expect(ours[0]).toMatchObject({ videoTitle: '合集 乙', videoDate: '2026-02-01T10:00:00.000Z', sourceKind: 'watch-folder', start: 0.5, end: 2, origin: 'manual', score: null })
+  })
+
+  it('creates, names and lists Compilations', async () => {
+    const created = await api<Compilation>(base, 'POST', '/api/compilations', {})
+    expect(created.status).toBe(200)
+    expect(created.body).toMatchObject({ order: 'chronological', items: [], itemCount: 0, durationSec: 0, clipCount: 0 })
+    expect(created.body.name).toMatch(/^合集 \d{4}-\d{2}-\d{2}$/)
+
+    const named = await api<Compilation>(base, 'POST', '/api/compilations', { name: '  一月\n精華  ' })
+    expect(named.body.name).toBe('一月 精華')
+    compilation = named.body
+    expect((await api(base, 'POST', '/api/compilations', { name: 'x'.repeat(101) })).status).toBe(400)
+
+    const list = await api<CompilationSummary[]>(base, 'GET', '/api/compilations')
+    expect(list.body.map(c => c.id).slice(0, 2)).toEqual([named.body.id, created.body.id])
+    expect(list.body[0]).not.toHaveProperty('items')
+
+    const renamed = await api<Compilation>(base, 'PATCH', `/api/compilations/${compilation.id}`, { name: '一月精華' })
+    expect(renamed.body.name).toBe('一月精華')
+    expect((await api(base, 'PATCH', `/api/compilations/${compilation.id}`, {})).status).toBe(400)
+    expect((await api(base, 'PATCH', `/api/compilations/${compilation.id}`, { name: '   ' })).status).toBe(400)
+    const missing = await api(base, 'GET', '/api/compilations/nope')
+    expect(missing.status).toBe(404)
+    expect(missing.body.statusMessage).toBe('找不到這個合集')
+
+    // the empty one cannot be exported
+    const empty = await api(base, 'POST', `/api/compilations/${created.body.id}/clips`, { layout: 'original', burnSubtitles: false })
+    expect(empty.status).toBe(409)
+    expect(empty.body.statusMessage).toBe('合集裡至少要有一段才能輸出')
+    expect((await api(base, 'DELETE', `/api/compilations/${created.body.id}`)).status).toBe(200)
+  })
+
+  it('adds selected Highlights in time order, reorders by hand and back', async () => {
+    const url = `/api/compilations/${compilation.id}/items`
+    const dismissed = await api(base, 'POST', url, { highlightId: a3.id })
+    expect(dismissed.status).toBe(409)
+    expect(dismissed.body.statusMessage).toBe('只有選用的精華片段可以加入合集')
+    expect((await api(base, 'POST', url, { highlightId: 'nope' })).status).toBe(404)
+    expect((await api(base, 'POST', url, {})).status).toBe(400)
+
+    await api(base, 'POST', url, { highlightId: b1.id })
+    await api(base, 'POST', url, { highlightId: a2.id })
+    const third = await api<Compilation>(base, 'POST', url, { highlightId: a1.id })
+    expect(ids(third.body)).toEqual([a1.id, a2.id, b1.id])
+    expect(third.body).toMatchObject({ itemCount: 3, order: 'chronological' })
+    expect(third.body.durationSec).toBeCloseTo(6)
+    const again = await api(base, 'POST', url, { highlightId: a1.id })
+    expect(again.status).toBe(409)
+    expect(again.body.statusMessage).toBe('這個精華片段已經在合集裡')
+
+    const order = `/api/compilations/${compilation.id}/order`
+    const manual = await api<Compilation>(base, 'PUT', order, { highlightIds: [b1.id, a1.id, a2.id] })
+    expect(manual.status).toBe(200)
+    expect(manual.body.order).toBe('manual')
+    expect(ids(manual.body)).toEqual([b1.id, a1.id, a2.id])
+    expect((await api(base, 'PUT', order, { highlightIds: [b1.id, a1.id] })).status).toBe(409)
+    expect((await api(base, 'PUT', order, { highlightIds: [b1.id, a1.id, a1.id] })).status).toBe(409)
+
+    const back = await api<Compilation>(base, 'PATCH', `/api/compilations/${compilation.id}`, { order: 'chronological' })
+    expect(back.body.order).toBe('chronological')
+    expect(ids(back.body)).toEqual([a1.id, a2.id, b1.id])
+
+    // taking one out and putting it back
+    const removed = await api<Compilation>(base, 'DELETE', `${url}/${a2.id}`)
+    expect(ids(removed.body)).toEqual([a1.id, b1.id])
+    expect((await api(base, 'DELETE', `${url}/${a2.id}`)).status).toBe(404)
+    compilation = (await api<Compilation>(base, 'POST', url, { highlightId: a2.id })).body
+    expect(ids(compilation)).toEqual([a1.id, a2.id, b1.id])
+  })
+
+  it('exports one clip from different videos, with a merged .srt and the chapter list', async () => {
+    const bad = await api(base, 'POST', `/api/compilations/${compilation.id}/clips`, { layout: 'square', burnSubtitles: true })
+    expect(bad.status).toBe(400)
+    const queued = await api<CompilationClip>(base, 'POST', `/api/compilations/${compilation.id}/clips`, { layout: 'original', burnSubtitles: true })
+    expect(queued.status).toBe(200)
+    expect(queued.body).toMatchObject({ compilationId: compilation.id, layout: 'original', burnSubtitles: true, width: 1920, height: 1080, fps: 30, hasFile: false })
+    expect(queued.body.durationSec).toBeCloseTo(6)
+    expect(queued.body.segments.map(s => [s.highlightId, s.videoTitle, s.offset])).toEqual([
+      [a1.id, '合集 甲', 0], [a2.id, '合集 甲', 2], [b1.id, '合集 乙', 4.5],
+    ])
+
+    // later changes do not touch the queued clip
+    await api(base, 'PATCH', `/api/highlights/${a1.id}`, { end: 3.5 })
+
+    clip = await waitUntil(async () => {
+      const res = await api<CompilationClip[]>(base, 'GET', `/api/compilations/${compilation.id}/clips`)
+      const found = res.body.find(c => c.id === queued.body.id)
+      return found && (found.status === 'done' || found.status === 'failed') ? found : null
+    })
+    expect(clip).toMatchObject({ status: 'done', progress: 1, hasFile: true, hasSrt: true, error: null })
+    expect(clip.segments[0]).toMatchObject({ start: 1, end: 3 })
+
+    const dir = path.join(dataDir, 'compilations', compilation.id)
+    const mp4 = path.join(dir, `${clip.id}.mp4`)
+    const probe = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,r_frame_rate:format=duration', '-of', 'json', mp4], { encoding: 'utf8' }))
+    const video = probe.streams.find((s: { codec_type: string }) => s.codec_type === 'video')
+    expect(video).toMatchObject({ width: 1920, height: 1080, r_frame_rate: '30/1' })
+    expect(probe.streams.some((s: { codec_type: string }) => s.codec_type === 'audio')).toBe(true)
+    expect(Number(probe.format.duration)).toBeCloseTo(6, 1)
+    expect(fs.readdirSync(dir).filter(n => n.endsWith('.work'))).toEqual([])
+
+    const file = await getBytes(base, `/api/compilation-clips/${clip.id}/file`, { range: 'bytes=0-99' })
+    expect(file.status).toBe(206)
+    const download = await getBytes(base, `/api/compilation-clips/${clip.id}/file?download=1`)
+    expect(download.headers.get('content-disposition')).toContain(encodeURIComponent('一月精華_原比例.mp4'))
+    const srt = await getBytes(base, `/api/compilation-clips/${clip.id}/srt`)
+    expect(srt.status).toBe(200)
+    expect(srt.headers.get('content-disposition')).toContain(encodeURIComponent('一月精華_原比例.srt'))
+    const chapters = await getBytes(base, `/api/compilation-clips/${clip.id}/chapters`)
+    expect(chapters.status).toBe(200)
+    expect(chapters.headers.get('content-type')).toContain('text/plain')
+    expect(chapters.headers.get('content-disposition')).toContain(encodeURIComponent('一月精華_章節.txt'))
+    expect(chapters.bytes.toString('utf8')).toBe('00:00 合集 甲\n00:02 合集 甲\n00:04 合集 乙\n')
+
+    expect((await api(base, 'GET', '/api/compilation-clips/nope/file')).status).toBe(404)
+    const summary = (await api<CompilationSummary[]>(base, 'GET', '/api/compilations')).body.find(c => c.id === compilation.id)
+    expect(summary?.clipCount).toBe(1)
+  })
+
+  it('refuses an Export naming the segments without a video file (422) and keeps the ids', async () => {
+    const away = `${pathB}.away`
+    await fsp.rename(pathB, away)
+    try {
+      const res = await api(base, 'POST', `/api/compilations/${compilation.id}/clips`, { layout: 'blurred-background', burnSubtitles: false })
+      expect(res.status).toBe(422)
+      const message: string = res.body.message ?? res.body.statusMessage
+      expect(message.split('\n')).toEqual(['有 1 段找不到影片檔：', '・「合集 乙」0:00 – 0:02'])
+      expect(res.body.data).toEqual({ missingFile: [b1.id], transcriptNotReady: [] })
+    }
+    finally {
+      await fsp.rename(away, pathB)
+    }
+  })
+
+  it('a Highlight that stops being selected leaves every Compilation', async () => {
+    const res = await api<UpdateHighlightResult>(base, 'PATCH', `/api/highlights/${a2.id}`, { status: 'dismissed' })
+    expect(res.body).toMatchObject({ id: a2.id, status: 'dismissed', removedFromCompilations: 1 })
+    expect(ids((await api<Compilation>(base, 'GET', `/api/compilations/${compilation.id}`)).body)).toEqual([a1.id, b1.id])
+    const kept = await api<UpdateHighlightResult>(base, 'PATCH', `/api/highlights/${a1.id}`, { end: 3 })
+    expect(kept.body.removedFromCompilations).toBe(0)
+    // the exported clip keeps its three segments
+    const clips = (await api<CompilationClip[]>(base, 'GET', `/api/compilations/${compilation.id}/clips`)).body
+    expect(clips[0]!.segments).toHaveLength(3)
+  })
+
+  it('removing a video takes its segments out of Compilations; exported clips stay', async () => {
+    const usage = await api<VideoCompilationUsage>(base, 'GET', `/api/videos/${videoB.id}/compilations`)
+    expect(usage.body).toEqual({ compilations: 1, compilationClips: 1, activeCompilationClips: 0 })
+    expect((await api(base, 'DELETE', `/api/videos/${videoB.id}`)).status).toBe(200)
+    expect(ids((await api<Compilation>(base, 'GET', `/api/compilations/${compilation.id}`)).body)).toEqual([a1.id])
+    expect((await getBytes(base, `/api/compilation-clips/${clip.id}/file`, { range: 'bytes=0-9' })).status).toBe(206)
+  })
+
+  it('deleting a Compilation removes its clips and folder, not the Highlights', async () => {
+    expect((await api(base, 'DELETE', `/api/compilations/${compilation.id}`)).status).toBe(200)
+    expect((await api(base, 'GET', `/api/compilations/${compilation.id}`)).status).toBe(404)
+    expect((await api(base, 'GET', `/api/compilation-clips/${clip.id}/file`)).status).toBe(404)
+    expect(fs.existsSync(path.join(dataDir, 'compilations', compilation.id))).toBe(false)
+    expect((await api<Highlight[]>(base, 'GET', `/api/videos/${videoA.id}/highlights`)).body.some(h => h.id === a1.id)).toBe(true)
+    expect((await api(base, 'DELETE', `/api/compilations/${compilation.id}`)).status).toBe(404)
+    expect((await api(base, 'DELETE', `/api/videos/${videoA.id}`)).status).toBe(200)
     expect(server.output()).not.toMatch(/工作意外失敗|unhandled/i)
   })
 })

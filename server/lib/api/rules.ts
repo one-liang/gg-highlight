@@ -93,9 +93,19 @@ export const LAYOUT_LABELS: Record<Layout, string> = {
 /** Characters Windows does not allow in file names, plus control characters. */
 const UNSAFE_FILE_CHARS = /[<>:"/\\|?*\p{Cc}]/gu
 
-export function safeFileNamePart(text: string): string {
+export function safeFileNamePart(text: string, fallback = '剪輯'): string {
   const cleaned = text.replace(UNSAFE_FILE_CHARS, '_').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '')
-  return cleaned || '剪輯'
+  return cleaned || fallback
+}
+
+/** Download name of a compilation clip: 「合集名稱_版型.mp4」／「合集名稱_版型.srt」. */
+export function compilationDownloadName(name: string, layout: Layout, ext: '.mp4' | '.srt'): string {
+  return `${safeFileNamePart(name, '合集')}_${LAYOUT_LABELS[layout]}${ext}`
+}
+
+/** Download name of a compilation clip's chapter list: 「合集名稱_章節.txt」. */
+export function chaptersDownloadName(name: string): string {
+  return `${safeFileNamePart(name, '合集')}_章節.txt`
 }
 
 /** Clip start for file names: m-ss (minutes may exceed 59), e.g. 75.4 → "1-15". */

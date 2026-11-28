@@ -22,24 +22,24 @@ export function formatSeconds(value: number): string {
   return String(Number(Math.max(0, value).toFixed(3)))
 }
 
-/** Video part of the filtergraph for a Layout; input [0:v:0], unlabelled output. */
-function layoutChain(layout: Layout, media: MediaInfo): string {
+/** Video part of the filtergraph for a Layout; input `input` (default [0:v:0]), unlabelled output. */
+export function layoutChain(layout: Layout, media: MediaInfo, input = '[0:v:0]'): string {
   const { width: W, height: H } = VERTICAL
   switch (layout) {
     case 'blurred-background':
       // Blur a small copy (cheap), blow it up as the backdrop, fit the full frame on top.
-      return '[0:v:0]split=2[bgsrc][fgsrc];'
+      return `${input}split=2[bgsrc][fgsrc];`
         + '[bgsrc]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,gblur=sigma=12,'
         + `scale=${W}:${H}[bg];`
         + `[fgsrc]scale=${W}:${H}:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];`
         + '[bg][fg]overlay=(W-w)/2:(H-h)/2'
     case 'center-crop':
       // Largest centred 9:16 area with even sides (crop centres by default), then scale.
-      return '[0:v:0]crop=w=trunc(min(iw\\,ih*9/16)/2)*2:h=trunc(min(ih\\,iw*16/9)/2)*2,'
+      return `${input}crop=w=trunc(min(iw\\,ih*9/16)/2)*2:h=trunc(min(ih\\,iw*16/9)/2)*2,`
         + `scale=${W}:${H}`
     case 'original': {
       const size = outputSizeFor('original', media)
-      return `[0:v:0]scale=${size.width}:${size.height}`
+      return `${input}scale=${size.width}:${size.height}`
     }
     default:
       throw new Error(`不支援的版型：${String(layout)}`)
@@ -55,7 +55,7 @@ export function buildFilterGraph(job: Pick<ExportJob, 'layout' | 'media' | 'assP
   return `${graph}[v]`
 }
 
-function videoEncoderArgs(encoder: ExportJob['encoder']): string[] {
+export function videoEncoderArgs(encoder: ExportJob['encoder']): string[] {
   if (encoder === 'h264_nvenc') {
     return ['-c:v', 'h264_nvenc', '-preset', 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', '21', '-b:v', '0', '-profile:v', 'high']
   }

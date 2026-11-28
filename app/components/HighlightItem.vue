@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Highlight, HighlightStatus, UpdateHighlightBody } from '~~/shared/types/domain'
+import type { Highlight, HighlightStatus, UpdateHighlightBody, UpdateHighlightResult } from '~~/shared/types/domain'
 import type { HighlightEditDraft } from '~/types/highlight-edit'
 import { formatScore } from '~/utils/format'
 import { isOverShortsLimit, SHORTS_WARNING, statusActionLabels, statusTransitions, validateHighlightRange } from '~/utils/highlights'
@@ -61,16 +61,17 @@ const editOverShorts = computed(() => {
   return !!e && e.start !== null && e.end !== null && isOverShortsLimit(e.start, e.end)
 })
 
-async function patch(body: UpdateHighlightBody): Promise<Highlight> {
-  const updated = await apiFetch<Highlight>(`/api/highlights/${encodeURIComponent(h.value.id)}`, { method: 'PATCH', body })
+async function patch(body: UpdateHighlightBody): Promise<UpdateHighlightResult> {
+  const { removedFromCompilations, ...updated } = await apiFetch<UpdateHighlightResult>(`/api/highlights/${encodeURIComponent(h.value.id)}`, { method: 'PATCH', body })
   emit('saved', updated)
-  return updated
+  return { ...updated, removedFromCompilations }
 }
 
 async function setStatus(status: HighlightStatus) {
   pendingStatus.value = status
   try {
-    await patch({ status })
+    const { removedFromCompilations } = await patch({ status })
+    if (removedFromCompilations > 0) notify.info(`已從 ${removedFromCompilations} 個合集移除`, '只有「選用」的精華片段可以放在合集裡；已經輸出的合集剪輯不受影響。')
   }
   catch (err) {
     notify.error(err, '無法更新精華片段狀態')

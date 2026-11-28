@@ -4,7 +4,8 @@
 //   analysis.ts  'full': probe → extract-audio → transcribe → prepare-preview → signals → candidates;
 //                'highlights': extract-audio → signals → candidates (analysis-steps.ts, analysis-highlights.ts);
 //                a YouTube video's 'full' run starts with download (analysis-youtube.ts)
-//   export.ts    SRT/ASS + clip mp4
+//   export.ts    SRT/ASS + clip mp4; the queue also runs compilation clips
+//   compilation-export.ts  merged SRT, per-segment ASS + compilation mp4 (ADR-0004)
 //   progress.ts  throttled, weighted progress
 //   errors.ts    readable failure messages
 export type { JobDeps, JobDepsInput, JobQueue } from './types'
@@ -16,5 +17,7 @@ export { CANCELLED_MESSAGE, MISSING_DOWNLOAD_MESSAGE, MISSING_SOURCE_MESSAGE, re
 export {
   ANALYSIS_STEPS, AnalysisQueue, analysisFiles, analysisSteps, checkAudioTrack, runAnalysis, SIGNALS_STEP_SHARES, YOUTUBE_FULL_STEPS,
 } from './analysis'
-export { clipFiles, ExportQueue, runExport } from './export'
+export { clipFiles, COMPILATION_SOURCE_REMOVED_MESSAGE, compilationOwner, ExportQueue, runExport } from './export'
+export type { QueuedExport } from './export'
+export { compilationClipFiles, missingVideoFileMessage, missingVideoMessage, removeWorkDir, runCompilationExport } from './compilation-export'
 export { isFile } from './files'

@@ -40,6 +40,11 @@ const MEDIA_ERRORS: Record<number, string> = {
   4: '找不到可以播放的影片，或瀏覽器不支援這個格式',
 }
 
+/** What a <video> MediaError code means for the user. */
+export function mediaErrorText(code: number): string {
+  return MEDIA_ERRORS[code] ?? '無法播放這支影片'
+}
+
 export function createPlayer(el: Readonly<ShallowRef<HTMLVideoElement | null>>): Player {
   const currentTime = ref(0)
   const playing = ref(false)
@@ -137,8 +142,7 @@ export function createPlayer(el: Readonly<ShallowRef<HTMLVideoElement | null>>):
       sync()
     },
     onError() {
-      const code = el.value?.error?.code ?? 0
-      mediaError.value = MEDIA_ERRORS[code] ?? '無法播放這支影片'
+      mediaError.value = mediaErrorText(el.value?.error?.code ?? 0)
     },
   }
 

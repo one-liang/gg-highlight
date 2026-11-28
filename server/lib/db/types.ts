@@ -1,7 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type {
-  AnalysisState, Clip, Highlight, HighlightOrigin, HighlightStatus, Language, Layout, MediaInfo,
-  Settings, SourceKind, SourceVideo, TranscriptSegment, YoutubeMeta,
+  AnalysisState, Clip, CompilationClip, CompilationOrder, CompilationSegment, CompilationSummary, Highlight, HighlightOrigin,
+  HighlightStatus, Language, Layout, LibraryHighlight, MediaInfo, Settings, SourceKind, SourceVideo, TranscriptSegment,
+  YoutubeMeta,
 } from '../../../shared/types/domain'
 import type { SegmentDraft } from '../subtitles'
 
@@ -27,6 +28,28 @@ export interface NewVideo {
 export type ClipRecord = Omit<Clip, 'hasFile' | 'hasSrt'> & {
   fileName: string | null
   srtFileName: string | null
+}
+
+/** A stored Compilation; itemCount, durationSec and clipCount are counted when it is read. */
+export type CompilationRecord = CompilationSummary
+
+export type CompilationClipRecord = Omit<CompilationClip, 'hasFile' | 'hasSrt'> & {
+  /** YouTube chapter list, made when the Export was requested. */
+  chapters: string
+  fileName: string | null
+  srtFileName: string | null
+}
+
+export interface NewCompilationClip {
+  compilationId: string
+  layout: Layout
+  burnSubtitles: boolean
+  width: number
+  height: number
+  fps: 30 | 60
+  durationSec: number
+  segments: CompilationSegment[]
+  chapters: string
 }
 
 export interface NewHighlight {
@@ -89,6 +112,8 @@ export interface Repositories {
      * origin 'analysis' / status 'candidate' and returns them ordered by start.
      */
     replaceAnalysisCandidates(videoId: string, drafts: AnalysisCandidateDraft[]): Highlight[]
+    /** Every selected Highlight of the Library with its video: newest Video Date first, then by start. */
+    listSelectedWithVideo(): LibraryHighlight[]
   }
   clips: {
     /** New clips start 'queued' with progress 0. */
@@ -100,6 +125,41 @@ export interface Repositories {
     /** Oldest queued clip, or null. */
     nextQueued(): ClipRecord | null
     listByStatus(status: ClipRecord['status']): ClipRecord[]
+  }
+  compilations: {
+    insert(compilation: { name: string }): CompilationRecord
+    get(id: string): CompilationRecord | null
+    /** Newest first. */
+    list(): CompilationRecord[]
+    /** Renames it, or switches to 'chronological' / 'manual' (keeping the current order as the manual one). */
+    update(id: string, patch: { name?: string, order?: CompilationOrder }): CompilationRecord | null
+    /** Deletes the row; its items and compilation clip rows cascade. */
+    delete(id: string): void
+    /** Its Highlights in compilation order, with their Source Video. */
+    listItems(id: string): LibraryHighlight[]
+    /** Appends a Highlight (last in 'manual' order); false when it is already in. */
+    addItem(id: string, highlightId: string): boolean
+    /** False when it was not in. */
+    removeItem(id: string, highlightId: string): boolean
+    /** Stores this order and switches to 'manual'; false (and no change) unless highlightIds is exactly the current items. */
+    reorder(id: string, highlightIds: string[]): boolean
+    /** Takes the Highlight out of every Compilation; returns how many it was in. */
+    removeHighlightEverywhere(highlightId: string): number
+    /** Compilations holding at least one Highlight of this video. */
+    countWithVideo(videoId: string): number
+  }
+  compilationClips: {
+    /** New compilation clips start 'queued' with progress 0. */
+    insert(clip: NewCompilationClip): CompilationClipRecord
+    get(id: string): CompilationClipRecord | null
+    /** Newest first. */
+    listByCompilation(compilationId: string): CompilationClipRecord[]
+    update(id: string, patch: Partial<Pick<CompilationClipRecord, 'status' | 'progress' | 'error' | 'fileName' | 'srtFileName' | 'finishedAt'>>): CompilationClipRecord | null
+    /** Oldest queued compilation clip, or null. */
+    nextQueued(): CompilationClipRecord | null
+    listByStatus(status: CompilationClipRecord['status']): CompilationClipRecord[]
+    /** Compilation clips with a segment from this video, oldest first. */
+    listWithVideo(videoId: string): CompilationClipRecord[]
   }
   settings: {
     get(): Settings
