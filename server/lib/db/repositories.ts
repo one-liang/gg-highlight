@@ -34,6 +34,7 @@ interface VideoRow {
   analysis_mode: AnalysisMode
   analysis_version: number | null
   analysis_signals_json: string | null
+  video_date: string | null
   created_at: string
 }
 
@@ -169,6 +170,8 @@ function toVideo(row: VideoRow): VideoRecord {
       finishedAt: row.analysis_finished_at,
     },
     previewPath: row.preview_path,
+    // NULL only until startup's backfill reaches a video added before the column existed
+    videoDate: row.video_date ?? row.created_at,
     createdAt: row.created_at,
   }
 }
@@ -277,10 +280,10 @@ export function createRepositories(db: Db): Repositories {
         INSERT INTO videos (
           id, title, source_kind, file_path, youtube_url, youtube_id, youtube_json, language, audio_track, media_json,
           preview_path, analysis_status, analysis_step, analysis_progress, analysis_error,
-          analysis_queued_at, analysis_started_at, analysis_finished_at, created_at
+          analysis_queued_at, analysis_started_at, analysis_finished_at, video_date, created_at
         ) VALUES (
           :id, :title, :sourceKind, :filePath, :youtubeUrl, :youtubeId, :youtubeJson, :language, :audioTrack, :media,
-          NULL, 'queued', NULL, 0, NULL, :ts, NULL, NULL, :ts
+          NULL, 'queued', NULL, 0, NULL, :ts, NULL, NULL, :videoDate, :ts
         )
       `).run({
         id,
@@ -293,6 +296,7 @@ export function createRepositories(db: Db): Repositories {
         language: video.language,
         audioTrack: video.audioTrack,
         media: video.media ? JSON.stringify(video.media) : null,
+        videoDate: video.videoDate ?? ts,
         ts,
       })
       return getVideo(id)!
@@ -325,8 +329,14 @@ export function createRepositories(db: Db): Repositories {
       if (patch.media !== undefined) columns.media_json = patch.media ? JSON.stringify(patch.media) : null
       if (patch.previewPath !== undefined) columns.preview_path = patch.previewPath
       if (patch.youtube !== undefined) Object.assign(columns, youtubeColumns(patch.youtube))
+      if (patch.videoDate !== undefined) columns.video_date = patch.videoDate
       if (!updateById(db, 'videos', id, columns)) return null
       return getVideo(id)
+    },
+
+    listMissingVideoDate() {
+      const rows = db.prepare('SELECT * FROM videos WHERE video_date IS NULL ORDER BY created_at, rowid').all() as unknown as VideoRow[]
+      return rows.map(toVideo)
     },
 
     updateAnalysis(id, patch) {

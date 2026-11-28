@@ -7,7 +7,7 @@ import { expect, type Locator, type Page, test, type TestInfo } from '@playwrigh
 import { LOUDNESS_REASON } from '../../server/lib/highlights/types'
 import type { Settings, SourceVideo } from '../../shared/types/domain'
 import {
-  chooseAndStart, EXPORT_TIMEOUT, FIXTURES_DIR, setOllamaScenario, shot, videoIdOf, waitForAnalysisDone, waitForAnalysisFinished,
+  addFromWatchFolder, EXPORT_TIMEOUT, FIXTURES_DIR, setOllamaScenario, shot, videoIdOf, waitForAnalysisDone, waitForAnalysisFinished,
 } from './helpers'
 
 const TITLE = 'highlights-zh'
@@ -125,9 +125,7 @@ test('candidate highlights: pick and export, re-analyse keeping edits, missing m
   await page.getByRole('button', { name: '加入影片' }).first().click()
   const dialog = page.getByRole('dialog', { name: '加入影片' })
   await expect(dialog).toBeVisible()
-  await dialog.getByRole('button', { name: /highlights-zh\.mkv/ }).click()
-  await expect(dialog.getByText('highlights-zh.mkv', { exact: true })).toBeVisible()
-  await chooseAndStart(dialog, page, { language: '中文（含中英夾雜）' })
+  await addFromWatchFolder(dialog, page, 'highlights-zh.mkv', { language: '中文（含中英夾雜）' })
   const row = await waitForAnalysisDone(page, TITLE)
   await row.getByRole('link', { name: TITLE, exact: true }).click()
   await expect(page.getByRole('heading', { name: TITLE, level: 1 })).toBeVisible()

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { SourceVideo } from '~~/shared/types/domain'
 import { analysisStepLabel, languageLabels, missingFileLabel, showsMissingFileLine } from '~/utils/labels'
-import { formatDateTime, formatPercent, formatResolution, progressPercent } from '~/utils/format'
+import { formatDateTime, formatPercent, formatResolution, formatVideoDate, progressPercent } from '~/utils/format'
 import { formatDuration } from '~/utils/time'
 import { videoDurationSec, youtubeWatchUrl } from '~/utils/youtube'
 
@@ -43,7 +43,7 @@ const watchUrl = computed(() => youtubeWatchUrl(props.video))
           <UIcon name="i-lucide-tv" class="size-3.5 shrink-0" /><span class="truncate">{{ video.youtube.channel }}</span>
         </span>
         <span>{{ languageLabels[video.language] }}</span>
-        <span class="tabular-nums">加入於 {{ formatDateTime(video.createdAt) }}</span>
+        <span class="tabular-nums" :title="`加入影片庫：${formatDateTime(video.createdAt)}`" data-testid="video-date">影片日期 {{ formatVideoDate(video.videoDate, video.sourceKind) }}</span>
       </div>
 
       <div v-if="analysis.status === 'running'" class="mt-2 max-w-md">

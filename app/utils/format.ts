@@ -1,4 +1,5 @@
 // Number / date formatting for the UI.
+import type { SourceKind } from '../../shared/types/domain'
 
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB']
 
@@ -37,6 +38,18 @@ export function formatDateTime(iso: string | null | undefined): string {
   const d = toDate(iso)
   if (!d) return ''
   return `${formatDate(iso)} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+/** UTC date "2026/10/19": a YouTube upload date is stored as midnight UTC of that day. */
+export function formatUtcDate(iso: string | null | undefined): string {
+  const d = toDate(iso)
+  if (!d) return ''
+  return `${d.getUTCFullYear()}/${pad2(d.getUTCMonth() + 1)}/${pad2(d.getUTCDate())}`
+}
+
+/** The Video Date as a day: YouTube's upload date as YouTube gives it, a file's modification time in local time. */
+export function formatVideoDate(videoDate: string | null | undefined, sourceKind: SourceKind): string {
+  return sourceKind === 'youtube' ? formatUtcDate(videoDate) : formatDate(videoDate)
 }
 
 export function formatResolution(width: number, height: number): string {

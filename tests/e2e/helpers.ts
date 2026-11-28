@@ -38,18 +38,44 @@ export function libraryRow(page: Page, title: string): Locator {
   return page.locator('li').filter({ has: page.getByRole('link', { name: title, exact: true }) })
 }
 
-/** Picks the language and analysis audio track in the add-video form, then starts the analysis. */
-export async function chooseAndStart(dialog: Locator, page: Page, opts: { language: 'English' | '中文（含中英夾雜）', track?: number }): Promise<void> {
-  // the probe result (duration etc.) is shown before the choices
-  await expect(dialog.getByText('長度', { exact: true })).toBeVisible()
-  await dialog.getByRole('radio', { name: opts.language }).check()
+export type LanguageLabel = 'English' | '中文（含中英夾雜）'
+
+/** A row of the 「加入影片」 pending list, by its name (file name, or YouTube title once read). */
+export function batchRow(dialog: Locator, name: string): Locator {
+  // the inner locator of has: is matched inside each row, so it must start from the page, not the dialog
+  return dialog.getByTestId('add-batch-row').filter({ has: dialog.page().getByTestId('add-batch-row-name').getByText(name, { exact: true }) })
+}
+
+/** In the pending list: waits until the row is read, then picks its language (and analysis audio track). */
+export async function chooseInBatch(dialog: Locator, page: Page, name: string, opts: { language: LanguageLabel, track?: number }): Promise<void> {
+  const row = batchRow(dialog, name)
+  await expect(row).toHaveAttribute('data-status', 'ready', { timeout: 60_000 })
+  const language = row.getByRole('combobox', { name: `「${name}」的語言` })
+  await language.click()
+  await page.getByRole('option', { name: opts.language, exact: true }).click()
+  await expect(language).toContainText(opts.language)
   if (opts.track !== undefined) {
-    await dialog.getByRole('combobox').click()
+    const track = row.getByRole('combobox', { name: `「${name}」的分析用音軌` })
+    await track.click()
     await page.getByRole('option', { name: new RegExp(`^音軌 ${opts.track}：`) }).click()
-    await expect(dialog.getByRole('combobox')).toContainText(`音軌 ${opts.track}：`)
+    await expect(track).toContainText(`音軌 ${opts.track}：`)
   }
-  await dialog.getByRole('button', { name: '開始分析' }).click()
+}
+
+/** Presses 「加入 N 支」; the dialog closes when nothing failed. */
+export async function submitBatch(dialog: Locator, count: number): Promise<void> {
+  const button = dialog.getByRole('button', { name: `加入 ${count} 支` })
+  await expect(button).toBeEnabled({ timeout: 60_000 })
+  await button.click()
   await expect(dialog).toBeHidden()
+}
+
+/** 影片資料夾 tab: checks the file, 下一步, picks the language (and track) and adds it. */
+export async function addFromWatchFolder(dialog: Locator, page: Page, name: string, opts: { language: LanguageLabel, track?: number }): Promise<void> {
+  await dialog.getByRole('checkbox', { name }).check()
+  await dialog.getByRole('button', { name: '下一步' }).click()
+  await chooseInBatch(dialog, page, name, opts)
+  await submitBatch(dialog, 1)
 }
 
 /** Waits until the library row shows the analysis as 完成. */

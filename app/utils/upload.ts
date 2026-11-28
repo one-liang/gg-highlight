@@ -63,11 +63,17 @@ function parseJson(text: string): unknown {
   }
 }
 
-export function uploadFile<T>(file: Blob & { name: string }, options: UploadOptions = {}): UploadHandle<T> {
+/** A file to upload: a browser File (its lastModified becomes the Video Date) or any named Blob. */
+export type UploadableFile = Blob & { name: string, lastModified?: number }
+
+export function uploadFile<T>(file: UploadableFile, options: UploadOptions = {}): UploadHandle<T> {
   const xhr = options.createXhr ? options.createXhr() : new XMLHttpRequest() as unknown as UploadXhr
   const promise = new Promise<T>((resolve, reject) => {
     xhr.open(options.method ?? 'POST', options.url ?? '/api/uploads')
     xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name))
+    if (typeof file.lastModified === 'number' && Number.isFinite(file.lastModified) && file.lastModified > 0) {
+      xhr.setRequestHeader('X-File-Modified', String(Math.floor(file.lastModified)))
+    }
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.setRequestHeader('Accept', 'application/json')
     xhr.upload.onprogress = (e) => {

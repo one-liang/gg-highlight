@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { defineEventHandler, getRequestHeader } from 'h3'
 import type { MediaInfo, UploadResult } from '../../shared/types/domain'
+import { videoDateFromMtime } from '../../shared/utils/video-date'
 import { badRequest, httpError, unreadableVideo } from '../lib/api'
 import { uploadsDir } from '../lib/config'
 import { cleanFileName, deleteInsideDataDir, isVideoFile, saveUpload, VIDEO_EXTENSIONS } from '../lib/library'
@@ -29,9 +30,13 @@ export default defineEventHandler(async (event): Promise<UploadResult> => {
   const httpServer = (event.node.req.socket as { server?: { requestTimeout?: number } }).server
   if (httpServer?.requestTimeout) httpServer.requestTimeout = 0
 
+  // The original file's modification time (File.lastModified, ms) for the Video Date; ignored when implausible.
+  const modifiedHeader = getRequestHeader(event, 'x-file-modified')
+  const modifiedAt = modifiedHeader && /^\d{1,15}$/.test(modifiedHeader) ? videoDateFromMtime(Number(modifiedHeader)) : null
+
   let saved: Awaited<ReturnType<typeof saveUpload>>
   try {
-    saved = await saveUpload(config, originalName, event.node.req)
+    saved = await saveUpload(config, originalName, event.node.req, modifiedAt)
   }
   catch (err) {
     throw httpError(500, `上傳失敗：${(err as Error).message}`)

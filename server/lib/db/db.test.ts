@@ -210,6 +210,36 @@ describe('migration 3 (milestone 3 YouTube metadata)', () => {
   })
 })
 
+describe('migration 4 (Video Date)', () => {
+  it('adds video_date (empty for existing videos, read as the added time) without touching anything else', () => {
+    const old = new DatabaseSync(':memory:')
+    old.exec('PRAGMA foreign_keys = ON')
+    try {
+      migrate(old, MIGRATIONS.filter(m => m.version <= 3))
+      const ts = '2026-01-01T00:00:00.000Z'
+      old.exec(`
+        INSERT INTO videos (id, title, source_kind, file_path, language, analysis_status, created_at)
+          VALUES ('done', 'd', 'watch-folder', '/rec/d.mkv', 'zh', 'done', '${ts}');
+        INSERT INTO highlights VALUES ('h1', 'done', 1, 5, 'selected', 'manual', NULL, NULL, '${ts}', '${ts}');
+        INSERT INTO clips (id, video_id, highlight_id, "start", "end", layout, burn_subtitles, status, created_at)
+          VALUES ('c1', 'done', 'h1', 1, 5, 'original', 1, 'done', '${ts}');
+      `)
+      expect(migrate(old)).toBe(LATEST)
+      const r = createRepositories(old)
+      expect(r.videos.get('done')).toMatchObject({ videoDate: ts, createdAt: ts, filePath: '/rec/d.mkv' })
+      expect(r.videos.listMissingVideoDate().map(v => v.id)).toEqual(['done'])
+      expect(r.highlights.listByVideo('done').map(h => h.id)).toEqual(['h1'])
+      expect(r.clips.get('c1')).toMatchObject({ highlightId: 'h1', status: 'done' })
+
+      expect(r.videos.update('done', { videoDate: '2025-05-05T05:05:05.000Z' })).toMatchObject({ videoDate: '2025-05-05T05:05:05.000Z' })
+      expect(r.videos.listMissingVideoDate()).toEqual([])
+    }
+    finally {
+      old.close()
+    }
+  })
+})
+
 describe('videos', () => {
   it('inserts with queued analysis and round-trips every field', () => {
     at('2026-01-01T00:00:00.000Z')
@@ -228,6 +258,15 @@ describe('videos', () => {
     })
     expect(repos.videos.get(video.id)).toEqual(video)
     expect(repos.videos.get('nope')).toBeNull()
+  })
+
+  it('stores the Video Date, or the added time when there is none', () => {
+    at('2026-01-01T00:00:00.000Z')
+    expect(repos.videos.insert(newVideo()).videoDate).toBe('2026-01-01T00:00:00.000Z')
+    expect(repos.videos.insert(newVideo({ videoDate: null })).videoDate).toBe('2026-01-01T00:00:00.000Z')
+    const dated = repos.videos.insert(newVideo({ videoDate: '2025-06-07T08:09:10.000Z' }))
+    expect(dated).toMatchObject({ videoDate: '2025-06-07T08:09:10.000Z', createdAt: '2026-01-01T00:00:00.000Z' })
+    expect(repos.videos.listMissingVideoDate()).toEqual([])
   })
 
   it('stores null media and youtube fields', () => {

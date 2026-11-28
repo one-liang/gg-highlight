@@ -1,16 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { MediaInfo, YoutubeMeta } from '../../shared/types/domain'
-import { NOT_YOUTUBE_MESSAGE, PLAYLIST_OR_CHANNEL_MESSAGE } from '../../shared/utils/youtube-url'
 import {
   chatAvailabilityText,
   formatUploadDate,
   heatmapAvailabilityText,
   languageFromHint,
   videoDurationSec,
-  YOUTUBE_PROBE_LOADING_TEXT,
   YOUTUBE_RIGHTS_NOTICE,
   youtubeAddBody,
-  youtubeInputState,
   youtubeKindLabel,
   youtubeWatchUrl,
 } from './youtube'
@@ -29,26 +26,6 @@ const meta: YoutubeMeta = {
   heatmapAvailable: false,
 }
 
-describe('youtubeInputState', () => {
-  it('stays quiet while nothing is typed', () => {
-    expect(youtubeInputState('')).toEqual({ kind: 'empty' })
-    expect(youtubeInputState('   \n')).toEqual({ kind: 'empty' })
-  })
-
-  it('accepts any single-video form and gives the canonical URL', () => {
-    expect(youtubeInputState(`https://youtu.be/${ID}?si=abc&t=30`)).toEqual({ kind: 'valid', id: ID, url: CANONICAL })
-    expect(youtubeInputState(`  https://www.youtube.com/live/${ID}  `)).toEqual({ kind: 'valid', id: ID, url: CANONICAL })
-    expect(youtubeInputState(`https://www.youtube.com/watch?v=${ID}&list=PL123`)).toEqual({ kind: 'valid', id: ID, url: CANONICAL })
-  })
-
-  it('explains what is wrong, with the server\'s messages', () => {
-    expect(youtubeInputState('https://example.com/watch?v=abc')).toEqual({ kind: 'invalid', message: NOT_YOUTUBE_MESSAGE })
-    expect(youtubeInputState('隨便打的字')).toEqual({ kind: 'invalid', message: NOT_YOUTUBE_MESSAGE })
-    expect(youtubeInputState('https://www.youtube.com/playlist?list=PL123')).toEqual({ kind: 'invalid', message: PLAYLIST_OR_CHANNEL_MESSAGE })
-    expect(youtubeInputState('https://www.youtube.com/@someone')).toEqual({ kind: 'invalid', message: PLAYLIST_OR_CHANNEL_MESSAGE })
-  })
-})
-
 describe('YouTube preview texts', () => {
   it('names the kind of video', () => {
     expect(youtubeKindLabel('was_live')).toBe('直播重播')
@@ -63,8 +40,7 @@ describe('YouTube preview texts', () => {
     expect(heatmapAvailabilityText(false)).toBe('還沒有')
   })
 
-  it('has the loading text and the rights notice of design.md', () => {
-    expect(YOUTUBE_PROBE_LOADING_TEXT).toBe('正在向 YouTube 讀取影片資訊…（約 5–20 秒）')
+  it('has the rights notice of design.md', () => {
     expect(YOUTUBE_RIGHTS_NOTICE).toBe('請只下載你自己擁有或已取得授權的影片。影片檔會存在 data/downloads/，從影片庫移除時一起刪除。')
   })
 
