@@ -1,100 +1,68 @@
 <script setup lang="ts">
-import type { YoutubeInfo, YoutubeProbeBody } from '~~/shared/types/domain'
-import { apiErrorMessage } from '~/utils/api-error'
-import { YOUTUBE_PROBE_LOADING_TEXT, YOUTUBE_URL_PLACEHOLDER, youtubeInputState } from '~/utils/youtube'
+import { parseYoutubeLines, type YoutubeLine } from '~/utils/add-batch'
+import { YOUTUBE_LINES_PLACEHOLDER } from '~/utils/youtube'
 
-const emit = defineEmits<{ probed: [info: YoutubeInfo] }>()
-/** The typed link; kept by the dialog so 「上一步」 from the preview shows it again. */
-const url = defineModel<string>('url', { default: '' })
+const emit = defineEmits<{ next: [lines: YoutubeLine[]] }>()
+/** The typed links, one per line; kept by the dialog so 「上一步」 shows them again. */
+const text = defineModel<string>('text', { default: '' })
 
-const input = computed(() => youtubeInputState(url.value))
-const loading = ref(false)
-const error = ref<string | null>(null)
-let seq = 0
-let mounted = true
+const parsed = computed(() => parseYoutubeLines(text.value))
+const invalid = computed(() => parsed.value.lines.filter((l): l is Extract<YoutubeLine, { ok: false }> => !l.ok))
 
-watch(url, () => {
-  error.value = null
-})
-
-async function probe() {
-  const state = input.value
-  if (state.kind !== 'valid' || loading.value) return
-  const id = ++seq
-  loading.value = true
-  error.value = null
-  try {
-    const body: YoutubeProbeBody = { url: state.url }
-    const info = await apiFetch<YoutubeInfo>('/api/youtube/probe', { method: 'POST', body })
-    if (id !== seq || !mounted) return
-    emit('probed', info)
-  }
-  catch (err) {
-    if (id !== seq || !mounted) return
-    error.value = apiErrorMessage(err, '無法讀取影片資訊')
-  }
-  finally {
-    if (id === seq) loading.value = false
-  }
+function next() {
+  if (parsed.value.valid > 0) emit('next', parsed.value.lines)
 }
-
-onBeforeUnmount(() => {
-  mounted = false
-})
 </script>
 
 <template>
-  <form class="space-y-4" novalidate @submit.prevent="probe">
+  <form class="space-y-4" novalidate @submit.prevent="next">
     <UFormField
       label="YouTube 連結"
-      name="youtube-url"
-      :error="input.kind === 'invalid' ? input.message : undefined"
-      help="貼上單一影片的連結（一般影片或直播重播），不支援播放清單或頻道。"
+      name="youtube-urls"
+      help="一行貼一個影片的連結（一般影片或直播重播），不支援播放清單或頻道。同一支影片貼兩次只算一支。"
     >
-      <div class="mt-1 flex flex-col gap-2 sm:flex-row">
-        <UInput
-          v-model="url"
-          type="url"
-          inputmode="url"
-          autocomplete="off"
-          spellcheck="false"
-          icon="i-lucide-link"
-          :placeholder="YOUTUBE_URL_PLACEHOLDER"
-          :disabled="loading"
-          class="min-w-0 flex-1"
-          autofocus
-          data-testid="youtube-url-input"
-        />
-        <UButton
-          type="submit"
-          label="讀取影片資訊"
-          icon="i-lucide-search"
-          :loading="loading"
-          :disabled="input.kind !== 'valid'"
-          class="justify-center"
-          data-testid="youtube-probe-button"
-        />
-      </div>
+      <UTextarea
+        v-model="text"
+        :rows="4"
+        autoresize
+        :maxrows="12"
+        autocomplete="off"
+        spellcheck="false"
+        :placeholder="YOUTUBE_LINES_PLACEHOLDER"
+        class="mt-1 w-full"
+        :ui="{ base: 'font-mono text-sm' }"
+        autofocus
+        data-testid="youtube-url-input"
+        @keydown.ctrl.enter.prevent="next"
+        @keydown.meta.enter.prevent="next"
+      />
     </UFormField>
 
-    <p v-if="loading" class="flex items-center gap-1.5 text-sm text-muted" aria-live="polite">
-      <UIcon name="i-lucide-loader-circle" class="size-4 shrink-0 animate-spin" />{{ YOUTUBE_PROBE_LOADING_TEXT }}
-    </p>
+    <div v-if="parsed.lines.length || parsed.duplicates" class="space-y-2 text-sm" aria-live="polite">
+      <p class="text-muted" data-testid="youtube-lines-summary">
+        {{ parsed.valid }} 支影片<template v-if="parsed.duplicates">・重複的 {{ parsed.duplicates }} 個連結已合併</template><template v-if="invalid.length">・{{ invalid.length }} 行不能加入</template>
+      </p>
+      <ul v-if="invalid.length" class="space-y-1">
+        <li v-for="(line, i) in invalid" :key="i" class="flex gap-1.5 text-error">
+          <UIcon name="i-lucide-circle-alert" class="mt-0.5 size-4 shrink-0" />
+          <span class="min-w-0"><span class="break-all font-mono text-xs">{{ line.input }}</span><br>{{ line.message }}</span>
+        </li>
+      </ul>
+    </div>
 
-    <UAlert
-      v-if="error"
-      color="error"
-      variant="subtle"
-      icon="i-lucide-circle-alert"
-      title="無法讀取影片資訊"
-      :description="error"
-      :actions="[{ label: '重試', icon: 'i-lucide-refresh-cw', color: 'error', variant: 'outline', onClick: probe }]"
-      data-testid="youtube-probe-error"
-    />
+    <div class="flex items-center justify-end">
+      <UButton
+        type="submit"
+        label="讀取影片資訊"
+        icon="i-lucide-search"
+        :disabled="parsed.valid === 0"
+        data-testid="youtube-probe-button"
+      />
+    </div>
 
     <p class="flex gap-1.5 text-xs text-dimmed">
       <UIcon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" />
-      <span>影片檔在分析的第一步才下載（最高 1080p）。不支援私人影片、會員限定影片與需要登入才能看的影片；不公開的影片可以。</span>
+      <span>每支影片約 5–20 秒讀完，一次讀幾支。影片檔在分析的第一步才下載（最高 1080p）。不支援私人影片、會員限定影片與需要登入才能看的影片；不公開的影片可以。</span>
     </p>
   </form>
 </template>

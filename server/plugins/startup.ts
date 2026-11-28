@@ -1,8 +1,8 @@
 // Startup: listen address defaults, open the database, put interrupted work back in the queues,
-// tidy leftover YouTube downloads, start the queues, tidy old uploads. Never runs yt-dlp (start.mjs
+// fill in missing Video Dates, tidy leftover YouTube downloads, start the queues, tidy old uploads. Never runs yt-dlp (start.mjs
 // installs and updates it before the server starts).
 import { applyListenDefaults } from '../lib/config'
-import { cleanupOrphanDownloads, cleanupOrphanUploads } from '../lib/library'
+import { backfillVideoDates, cleanupOrphanDownloads, cleanupOrphanUploads } from '../lib/library'
 import { resetServices, useServices } from '../lib/services'
 
 const ORPHAN_UPLOAD_AGE_MS = 24 * 60 * 60 * 1000
@@ -37,6 +37,15 @@ export default defineNitroPlugin((nitroApp) => {
     const clips = await services.exports.recover()
     if (analyses.length > 0) console.log(`[gg-highlight] 重新排隊 ${analyses.length} 個中斷的分析`)
     if (clips.length > 0) console.log(`[gg-highlight] 重新排隊 ${clips.length} 個中斷的輸出`)
+
+    // Videos added before the Video Date existed (schema version 4) get one once.
+    try {
+      const dated = await backfillVideoDates(services.repos)
+      if (dated > 0) console.log(`[gg-highlight] 補上 ${dated} 支影片的影片日期`)
+    }
+    catch (err) {
+      console.warn(`[gg-highlight] 補影片日期失敗：${(err as Error).message}`)
+    }
 
     // Before the Analysis queue starts: no download can be writing yet, so every <videoId>.* whose id
     // is not in the Library is a leftover (e.g. of a removal that could not delete a file in use).

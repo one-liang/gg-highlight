@@ -62,6 +62,16 @@ describe('uploadFile', () => {
     await expect(handle.promise).resolves.toEqual({ uploadId: 'u1' })
   })
 
+  it('sends the original file\'s modification time for the Video Date, when there is one', () => {
+    const dated = new FakeXhr()
+    uploadFile(new File([new Uint8Array(1)], 'a.mkv', { lastModified: 1_763_000_000_123 }), { createXhr: () => dated })
+    expect(dated.headers['X-File-Modified']).toBe('1763000000123')
+
+    const blob = new FakeXhr()
+    uploadFile(Object.assign(new Blob([new Uint8Array(1)]), { name: 'b.mkv' }), { createXhr: () => blob })
+    expect(blob.headers).not.toHaveProperty('X-File-Modified')
+  })
+
   it('rejects with the server statusMessage on HTTP errors', async () => {
     const xhr = new FakeXhr()
     const handle = uploadFile(makeFile('a.txt'), { createXhr: () => xhr })

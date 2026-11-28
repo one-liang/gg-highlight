@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { defineEventHandler } from 'h3'
 import type { MediaInfo, SourceVideo } from '../../../shared/types/domain'
+import { videoDateFromMtime } from '../../../shared/utils/video-date'
 import {
   addVideoSchema, addYoutubeVideo, badRequest, conflict, forbidden, notFound, parseWith, readJsonBody, titleFromFileName,
   unprocessable, unreadableVideo,
@@ -27,6 +28,8 @@ export default defineEventHandler(async (event): Promise<SourceVideo> => {
 
   let filePath: string
   let fileName: string
+  /** Video Date: the file's modification time (an upload: its original's, as the browser reported it). */
+  let videoDate: string | null
   if (body.sourceKind === 'watch-folder') {
     if (!body.filePath?.trim()) throw badRequest('請選擇影片資料夾裡的影片檔')
     const requested = body.filePath.trim()
@@ -34,13 +37,16 @@ export default defineEventHandler(async (event): Promise<SourceVideo> => {
       throw forbidden('只能加入設定的影片資料夾裡的影片檔')
     }
     filePath = path.resolve(requested)
+    let stat
     try {
-      if (!(await fs.stat(filePath)).isFile()) throw new Error('not a file')
+      stat = await fs.stat(filePath)
+      if (!stat.isFile()) throw new Error('not a file')
     }
     catch {
       throw notFound('找不到這個影片檔，可能已被移動或刪除')
     }
     fileName = path.basename(filePath)
+    videoDate = videoDateFromMtime(stat.mtime)
   }
   else {
     if (!body.uploadId) throw badRequest('缺少上傳編號')
@@ -48,6 +54,7 @@ export default defineEventHandler(async (event): Promise<SourceVideo> => {
     if (!upload) throw notFound('找不到上傳的檔案，請重新上傳')
     filePath = path.resolve(upload.filePath)
     fileName = upload.fileName
+    videoDate = upload.modifiedAt
   }
 
   if (repos.videos.findByFilePath(filePath)) throw conflict('這個影片檔已經在影片庫裡了')
@@ -75,6 +82,7 @@ export default defineEventHandler(async (event): Promise<SourceVideo> => {
     language: body.language,
     audioTrack: body.audioTrack,
     media,
+    videoDate,
   })
   analysis.kick()
   return toSourceVideo(video)

@@ -112,6 +112,15 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX videos_youtube_id ON videos (youtube_id);
     `,
   },
+  {
+    // Batch adding: the Video Date (GLOSSARY「影片日期」) of each Source Video, an ISO timestamp. New videos
+    // always get one; NULL only on videos added before this version, which startup fills in
+    // (backfillVideoDates). ADD COLUMN only, for the same reason as version 2.
+    version: 4,
+    sql: `
+      ALTER TABLE videos ADD COLUMN video_date TEXT;
+    `,
+  },
 ]
 
 let savepointSeq = 0

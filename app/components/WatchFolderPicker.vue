@@ -4,9 +4,11 @@ import { formatBytes, formatDateTime } from '~/utils/format'
 import { filterWatchFolderFiles } from '~/utils/watch-folder'
 
 const emit = defineEmits<{
-  select: [file: WatchFolderFile]
+  next: [files: WatchFolderFile[]]
   navigate: []
 }>()
+/** Paths of the checked files; kept by the dialog so 「上一步」 shows them checked again. */
+const selected = defineModel<string[]>('selected', { default: () => [] })
 
 const files = useApiData<WatchFolderFile[]>('/api/watch-folders/files', '讀取影片資料夾失敗')
 const settings = useApiData<Settings>('/api/settings', '讀取設定失敗')
@@ -18,13 +20,36 @@ const folders = computed(() => settings.data.value?.watchFolders ?? [])
 const noFolders = computed(() => settings.loaded.value && !settings.error.value && folders.value.length === 0)
 const firstLoad = computed(() => !files.loaded.value || (!settings.loaded.value && allFiles.value.length === 0))
 
+const selectedSet = computed(() => new Set(selected.value))
+/** Checked files that can still be added (a file can enter the Library, or vanish, after a refresh). */
+const chosen = computed(() => allFiles.value.filter(f => !f.inLibrary && selectedSet.value.has(f.path)))
+const shownSelectable = computed(() => shown.value.filter(f => !f.inLibrary))
+const allShownState = computed<boolean | 'indeterminate'>(() => {
+  const checked = shownSelectable.value.filter(f => selectedSet.value.has(f.path)).length
+  if (checked === 0) return false
+  return checked === shownSelectable.value.length ? true : 'indeterminate'
+})
+
 function reload() {
   void files.refresh()
   void settings.refresh()
 }
 
-function choose(file: WatchFolderFile) {
-  if (!file.inLibrary) emit('select', file)
+function toggle(file: WatchFolderFile, checked: boolean) {
+  if (file.inLibrary) return
+  const rest = selected.value.filter(p => p !== file.path)
+  selected.value = checked ? [...rest, file.path] : rest
+}
+
+/** 「全選」 checks or clears the files shown by the search. */
+function toggleAllShown(checked: boolean) {
+  const paths = new Set(shownSelectable.value.map(f => f.path))
+  const rest = selected.value.filter(p => !paths.has(p))
+  selected.value = checked ? [...rest, ...paths] : rest
+}
+
+function next() {
+  if (chosen.value.length) emit('next', chosen.value)
 }
 </script>
 
@@ -97,33 +122,50 @@ function choose(file: WatchFolderFile) {
         沒有符合「{{ query.trim() }}」的影片
       </p>
 
-      <ul v-else class="max-h-[50vh] divide-y divide-default overflow-y-auto rounded-lg border border-default">
-        <li v-for="file in shown" :key="file.path">
-          <button
-            type="button"
-            class="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors enabled:hover:bg-elevated/60 focus-visible:bg-elevated/60 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-            :disabled="file.inLibrary"
-            :title="file.path"
-            @click="choose(file)"
-          >
-            <UIcon name="i-lucide-file-video" class="size-5 shrink-0 text-muted" />
-            <span class="min-w-0 flex-1">
-              <span class="block truncate font-medium text-highlighted">{{ file.name }}</span>
-              <span class="block truncate font-mono text-xs text-dimmed">{{ file.folder }}</span>
-            </span>
-            <span class="hidden shrink-0 text-right text-xs tabular-nums text-muted sm:block">
-              <span class="block">{{ formatBytes(file.sizeBytes) }}</span>
-              <span class="block">{{ formatDateTime(file.modifiedAt) }}</span>
-            </span>
-            <UBadge v-if="file.inLibrary" label="已在影片庫" color="neutral" variant="soft" size="sm" class="shrink-0" />
-            <UIcon v-else name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" />
-          </button>
-        </li>
-      </ul>
+      <div v-else class="overflow-hidden rounded-lg border border-default">
+        <div class="flex items-center gap-3 border-b border-default bg-elevated/40 px-3 py-2 text-sm">
+          <UCheckbox
+            :model-value="allShownState"
+            :disabled="!shownSelectable.length"
+            label="全選"
+            @update:model-value="v => toggleAllShown(v === true)"
+          />
+        </div>
+        <ul class="max-h-[50vh] divide-y divide-default overflow-y-auto">
+          <li v-for="file in shown" :key="file.path">
+            <label
+              class="flex w-full items-center gap-3 px-3 py-2.5 transition-colors"
+              :class="file.inLibrary ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:bg-elevated/60'"
+              :title="file.path"
+            >
+              <UCheckbox
+                :model-value="!file.inLibrary && selectedSet.has(file.path)"
+                :disabled="file.inLibrary"
+                @update:model-value="v => toggle(file, v === true)"
+              />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate font-medium text-highlighted">{{ file.name }}</span>
+                <span class="block truncate font-mono text-xs text-dimmed">{{ file.folder }}</span>
+              </span>
+              <span class="hidden shrink-0 text-right text-xs tabular-nums text-muted sm:block">
+                <span class="block">{{ formatBytes(file.sizeBytes) }}</span>
+                <span class="block">{{ formatDateTime(file.modifiedAt) }}</span>
+              </span>
+              <UBadge v-if="file.inLibrary" label="已在影片庫" color="neutral" variant="soft" size="sm" class="shrink-0" />
+            </label>
+          </li>
+        </ul>
+      </div>
 
-      <p class="text-xs text-dimmed">
-        共 {{ allFiles.length }} 個影片檔，新的在前。加入時直接引用原檔，不會複製。
-      </p>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="text-xs text-dimmed">
+          共 {{ allFiles.length }} 個影片檔，新的在前。加入時直接引用原檔，不會複製。
+        </p>
+        <div class="flex items-center gap-3">
+          <span class="text-sm tabular-nums text-muted" data-testid="folder-selected-count">已選 {{ chosen.length }} 支</span>
+          <UButton label="下一步" trailing-icon="i-lucide-arrow-right" :disabled="!chosen.length" @click="next" />
+        </div>
+      </div>
     </div>
   </div>
 </template>

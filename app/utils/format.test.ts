@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatDate, formatDateTime, formatFps, formatPercent, formatResolution, formatScore, progressPercent } from './format'
+import {
+  formatBytes, formatDate, formatDateTime, formatFps, formatPercent, formatResolution, formatScore, formatUtcDate, formatVideoDate, progressPercent,
+} from './format'
 
 describe('formatBytes', () => {
   it('formats with binary units', () => {
@@ -30,6 +32,18 @@ describe('formatDate / formatDateTime', () => {
     expect(formatDate(null)).toBe('')
     expect(formatDateTime(undefined)).toBe('')
     expect(formatDateTime('not a date')).toBe('')
+  })
+})
+
+describe('formatVideoDate', () => {
+  it('shows a YouTube upload date as the day YouTube gives, a file date in local time', () => {
+    expect(formatUtcDate('2026-11-01T00:00:00.000Z')).toBe('2026/11/01')
+    expect(formatVideoDate('2026-11-01T00:00:00.000Z', 'youtube')).toBe('2026/11/01')
+    const local = new Date(2026, 10, 20, 23, 30).toISOString()
+    expect(formatVideoDate(local, 'watch-folder')).toBe('2026/11/20')
+    expect(formatVideoDate(local, 'upload')).toBe('2026/11/20')
+    expect(formatVideoDate(null, 'youtube')).toBe('')
+    expect(formatUtcDate('x')).toBe('')
   })
 })
 

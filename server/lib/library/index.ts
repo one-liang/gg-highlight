@@ -9,7 +9,9 @@ import { isExistingFile } from './paths'
 
 export { isStrictlyInside, isVideoFile, pathKey, VIDEO_EXTENSIONS } from './paths'
 export { isInWatchFolders, listWatchFolderFiles } from './watch-folders'
-export { cleanFileName, cleanupOrphanUploads, isUploadId, resolveUpload, saveUpload } from './uploads'
+export { cleanFileName, cleanupOrphanUploads, isUploadId, removeUpload, resolveUpload, saveUpload } from './uploads'
+export type { ResolvedUpload } from './uploads'
+export { backfillVideoDates } from './video-date'
 export {
   cleanupOrphanDownloads, deleteInsideDataDir, downloadsDir, listDownloadFiles, ownedPaths, removeVideoFiles,
 } from './removal'

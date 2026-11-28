@@ -18,12 +18,25 @@
 
 ### 加入影片
 
-- **影片資料夾**：設定頁指定一或多個資料夾（例如 OBS 錄影資料夾），系統列出其中的影片檔（不遞迴），挑選後直接引用原檔，不複製。
-- **拖拉上傳**：在「加入影片」的「上傳檔案」分頁選擇或拖入檔案，串流寫入 `data/uploads/`（會佔一份空間）。上傳後先 probe，再選語言與音軌。拖到頁面其他地方的檔案一律忽略（不會讓瀏覽器打開檔案而離開 app、中斷上傳）。
-- 加入時選 **語言**（`zh` 中文含中英夾雜／`en` 英文）與 **分析用音軌**（預設 0）。系統用 ffprobe 列出音軌讓使用者選。
+「加入影片」視窗有三個分頁，一次可以加入多支，但 **一批只放一種來源**（要混合不同來源就分兩次加入）。
+
+- **影片資料夾**：設定頁指定一或多個資料夾（例如 OBS 錄影資料夾），系統列出其中的影片檔（不遞迴）。可以勾選多支（「全選」勾選目前搜尋到的），已在影片庫的不能勾；按「下一步」。加入時直接引用原檔，不複製。
+- **拖拉上傳**：在「上傳檔案」分頁一次選擇或拖入多個檔案，一個接一個串流寫入 `data/uploads/`（會佔一份空間），每個檔案有自己的進度條，上傳完就 probe。看起來不是影片檔的（MIME 與副檔名都不是影片）列成標紅的一列、不上傳；選的全都不是影片時留在分頁上提示。上傳的檔案不檢查是否重複。拖到頁面其他地方的檔案一律忽略（不會讓瀏覽器打開檔案而離開 app、中斷上傳）。
+- **YouTube 連結**（里程碑 3）：在「YouTube」分頁的多行輸入框一行貼一個連結，按「讀取影片資訊」；影片檔在第一次分析的 `download` 步驟才下載。細節見「YouTube」。
+- **待加入清單**：選好之後列出每一支（名稱、長度、解析度、影片日期；YouTube 另有頻道、類型、聊天室重播、重播熱度），在背景讀取影片資訊：影片資料夾的 probe 與 YouTube 讀取一次最多 3 支，上傳一次一個。
+  - 每一列選 **語言**（`zh` 中文含中英夾雜／`en` 英文）：本機檔案預設中文，YouTube 依影片資訊預選（讀完前已經改過就不覆蓋）。清單上方「語言全部套用」把還能改的列都設成同一種語言。
+  - 只有多音軌的本機檔案那一列才出現 **分析用音軌**（ffprobe 列出的音軌，預設第一條）。YouTube 下載後只有一條音軌，不選。
+  - 已在影片庫的（同一個檔案路徑、同一支 YouTube 影片）標示「已在影片庫」並自動略過（YouTube 那一列連到那支影片）。讀不到影片資訊、沒有音軌、連結不支援、上傳失敗的列標紅寫出原因，不影響其他列；讀取或上傳失敗的可以按「重試」。任一列都可以從清單移除（上傳中的會中止、已上傳的暫存檔會刪除）；全部移除就回到選擇的畫面。
+- **加入 N 支**：全部讀完（上傳完）才能按。依 **影片日期從舊到新** 一支一支 `POST /api/videos`，所以分析的排隊順序也照這個順序；影片日期不明的排最後，相同的依清單順序。加入時重複（409）的那一列改成「已在影片庫」。成功的加進影片庫；只要還有標紅的列，視窗就不關，失敗的留在清單上寫出原因，按「關閉」結束。
+- **取消**：上傳中，或有已上傳、可以加入但還沒加入的檔案時，關閉視窗（Esc、點外面、關閉按鈕）或按「上一步」都會先確認；確認後中止剩下的上傳，並用 `DELETE /api/uploads/:id` 刪掉還沒加入的暫存檔。沒有音軌、加入失敗等不能加入的上傳檔不必確認，關閉時一樣刪除。
 - 加入時就 probe 一次並存下影片資訊（長度、解析度、音軌），所以影片頁在分析完成前就能顯示長度；讀不到影片或選的音軌不存在 → 422，不會加入。分析的 `probe` 步驟會再讀一次（檔案可能在排隊期間換過）。
 - 同一個檔案路徑不能重複加入影片庫。
-- **YouTube 連結**（里程碑 3）：在「YouTube」分頁貼上連結，先讀取影片資訊，確認後加入；影片檔在第一次分析的 `download` 步驟才下載。細節見「YouTube」。
+
+#### 影片日期
+
+- 每支影片存一個 **影片日期**（`videos.video_date`，ISO 字串）：影片資料夾的檔案用加入時的檔案修改時間；上傳的檔案用瀏覽器讀到的 `File.lastModified`（上傳時放在 header `X-File-Modified`，單位毫秒，記在上傳檔旁的 `.json`）；YouTube 用影片資訊的上傳日期（那天的 UTC 午夜）。讀不到或不合理（1990 年以前，或比現在晚一天以上）時用加入影片庫的時間。
+- 這個欄位出現前就在影片庫的影片，啟動時回填一次：YouTube 用存下來的上傳日期，影片資料夾的檔案還在的話用它的修改時間，都沒有就用加入影片庫的時間（log「補上 N 支影片的影片日期」）。
+- 影片庫每一列顯示影片日期（YouTube 照 YouTube 給的日期，本機檔案用本機時區；滑鼠移上去顯示加入時間）。影片庫的排序維持加入時間新的在前，不依影片日期。
 
 ### 分析（Analysis）
 
@@ -137,10 +150,10 @@
 
 #### 加入
 
-- 「加入影片」的「YouTube」分頁：貼上連結 → 「讀取影片資訊」（`POST /api/youtube/probe`，通常 5–20 秒）→ 顯示標題、頻道、長度、是不是直播重播、有沒有聊天室重播、有沒有重播熱度，以及授權提醒 → 選語言 → 「下載並開始分析」（`POST /api/videos`）。
+- 「加入影片」的「YouTube」分頁：一行貼一個連結（同一支影片貼兩次只算一支）→ 「讀取影片資訊」（每支一次 `POST /api/youtube/probe`，通常 5–20 秒，一次最多 3 支）→ 待加入清單每一列顯示標題、頻道、長度、是不是直播重播、有沒有聊天室重播、有沒有重播熱度、上傳日期，清單下方是授權提醒 → 選語言 → 「加入 N 支」（`POST /api/videos`，見「加入影片」）。不能用的連結（不是 YouTube、播放清單或頻道）輸入時就在框下提示，讀取後列在清單上標紅、不讀取；讀取失敗（私人影片、直播中等）的列寫出原因，可以按「重試」。
 - 連結：接受 `youtube.com/watch?v=`、`youtu.be/`、`/live/`、`/shorts/`、`/embed/`、`m.`／`music.`／`youtube-nocookie.com`，以及 YouTube 工作室的 `studio.youtube.com/video/<ID>/…`（實況主管理過去直播的地方，網址列是 `/edit`、`/livestreaming`、`/analytics/…`）；影片 ID 是 11 個 `[A-Za-z0-9_-]` 字元。`list=`、`t=`、`si=` 等參數丟掉，一律轉成 `https://www.youtube.com/watch?v=<ID>`（單一影片，不下載播放清單）。只有播放清單（`/playlist?list=`）、頻道（`/@名稱`、`/channel/`、`/c/`、`/user/`）或搜尋的連結 → 422「不支援播放清單或頻道，請貼單一影片的連結」；不是 YouTube 的連結 → 400「這不是 YouTube 影片連結」。前端用同一個解析函式（`shared/utils/youtube-url.ts`）即時提示。
 - 直播狀態（yt-dlp 的 `live_status`）：`not_live`（一般影片）與 `was_live`（直播重播）可以加入；`is_live`、`is_upcoming` → 422「還在直播中或還沒開始的直播不能加入，結束後再來」；`post_live`（剛結束、YouTube 還在處理重播）→ 422「直播剛結束，YouTube 還在處理重播，請過一段時間再加入」。還沒開始的直播與首播沒有可下載的格式，yt-dlp 實際上不會印出 `is_upcoming` 的影片資訊，而是用 YouTube 的說明失敗（`ERROR: … This live event will begin in 3 hours.`、`Premieres in 20 hours`），由錯誤對照表換成同一句 422。
-- 同一支 YouTube 影片（同一個 ID）不能重複加入：讀取資訊時回傳 `inLibraryVideoId`，介面顯示「這支影片已在影片庫」並連到那支影片；`POST /api/videos` 重複 → 409。連結的 ID 已在影片庫時，讀取資訊直接用影片庫裡存的資訊回答（不向 YouTube 讀取，`languageHint` 是 null），所以被 YouTube 暫時拒絕或影片後來改成私人時也會顯示「這支影片已在影片庫」。
+- 同一支 YouTube 影片（同一個 ID）不能重複加入：讀取資訊時回傳 `inLibraryVideoId`，待加入清單那一列標示「已在影片庫」、略過，並連到那支影片；`POST /api/videos` 重複 → 409。連結的 ID 已在影片庫時，讀取資訊直接用影片庫裡存的資訊回答（不向 YouTube 讀取，`languageHint` 是 null），所以被 YouTube 暫時拒絕或影片後來改成私人時也會顯示「這支影片已在影片庫」。
 - 下載後的檔案只有一條音軌，所以 YouTube 影片不選音軌（`audioTrack` 一律 0，其他值 → 400）。語言依影片資訊的語言預選（`zh*` → 中文、`en*` → 英文，其他預設中文）。
 - 加入時沒有影片檔，`filePath` 與 `media` 是 null；影片庫與影片頁先用 YouTube 資訊的長度顯示。標題用 YouTube 標題。
 - 讀取資訊的結果在記憶體保留 30 分鐘（以 ID 為 key），`POST /api/videos` 與第一次分析的 `download` 步驟直接沿用，不再向 YouTube 讀一次（減少被 YouTube 限流的機會）。
@@ -276,7 +289,7 @@ tests/                   測試素材產生器、整合測試、e2e
 data/gg-highlight.db          SQLite
 data/videos/<videoId>/        audio.wav（分析中）、transcript.raw.json、signals.json、preview.mp4
 data/clips/<videoId>/         <clipId>.mp4、<clipId>.srt、<clipId>.ass
-data/uploads/<uploadId>.<ext> 拖拉上傳的複本
+data/uploads/<uploadId>.<ext> 拖拉上傳的複本；<uploadId>.json 記原檔名、上傳時間與原檔的修改時間
 data/downloads/<videoId>.<ext> YouTube 下載的影片檔；<videoId>.live_chat.json 是聊天室重播
 ```
 
@@ -339,7 +352,8 @@ data/downloads/<videoId>.<ext> YouTube 下載的影片檔；<videoId>.live_chat.
 | `GET /api/clips/:id/srt` | `.srt` 下載 |
 | `POST /api/probe` | body `{ filePath }`（必須在影片資料夾內）→ `MediaInfo` |
 | `POST /api/youtube/probe` | body `YoutubeProbeBody`（`{ url }`）→ `YoutubeInfo`；最多等 90 秒；已在影片庫的影片直接用存的資訊回答（不讀 YouTube）；錯誤見「YouTube」（400／422／502） |
-| `POST /api/uploads` | 原始 body 串流，header `X-File-Name`（encodeURIComponent 過的原檔名）→ `UploadResult` |
+| `POST /api/uploads` | 原始 body 串流，header `X-File-Name`（encodeURIComponent 過的原檔名）、`X-File-Modified`（選填，原檔修改時間的毫秒數，影片日期；格式不對就忽略）→ `UploadResult` |
+| `DELETE /api/uploads/:id` | 刪掉還沒加入影片庫的上傳檔 → `{ ok: true, removed }`（已經不在 → `removed: false`）；編號格式不對 → 400「上傳編號不正確」；已經加入影片庫 → 409「這個上傳檔已經加入影片庫，不能單獨刪除」 |
 | `GET /api/watch-folders/files` | `WatchFolderFile[]` |
 | `GET /api/settings` / `PUT /api/settings` | `Settings` |
 | `GET /api/system` | `SystemInfo`（含 Ollama 狀態：最多等 1.5 秒，連不到也不會讓這個 API 失敗） |

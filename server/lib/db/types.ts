@@ -20,6 +20,8 @@ export interface NewVideo {
   language: Language
   audioTrack: number
   media: MediaInfo | null
+  /** The Video Date (ISO); null or omitted = the time it is added. */
+  videoDate?: string | null
 }
 
 export type ClipRecord = Omit<Clip, 'hasFile' | 'hasSrt'> & {
@@ -55,7 +57,9 @@ export interface Repositories {
     findByFilePath(filePath: string): VideoRecord | null
     /** The Source Video of this 11-character YouTube id, or null. */
     findByYoutubeId(youtubeId: string): VideoRecord | null
-    update(id: string, patch: Partial<Pick<VideoRecord, 'title' | 'filePath' | 'media' | 'previewPath' | 'youtube'>>): VideoRecord | null
+    update(id: string, patch: Partial<Pick<VideoRecord, 'title' | 'filePath' | 'media' | 'previewPath' | 'youtube' | 'videoDate'>>): VideoRecord | null
+    /** Videos added before the Video Date existed (videos.video_date IS NULL); their videoDate reads as createdAt. */
+    listMissingVideoDate(): VideoRecord[]
     updateAnalysis(id: string, patch: Partial<AnalysisState>): VideoRecord | null
     /** Oldest queued video (FIFO by the time it was queued), or null. */
     nextQueued(): VideoRecord | null

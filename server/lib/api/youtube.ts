@@ -2,6 +2,7 @@
 // 30-minute cache or yt-dlp) with its errors as HTTP errors, and adding a YouTube Source Video.
 import type { H3Error } from 'h3'
 import type { Language, YoutubeInfo, YoutubeMeta } from '../../../shared/types/domain'
+import { videoDateFromUploadDate } from '../../../shared/utils/video-date'
 import { parseYoutubeUrl } from '../../../shared/utils/youtube-url'
 import type { Repositories, VideoRecord } from '../db'
 import type { MetadataCache } from '../youtube/cache'
@@ -141,5 +142,6 @@ export async function addYoutubeVideo(deps: YoutubeApiDeps, input: AddYoutubeVid
     language: input.language,
     audioTrack: 0,
     media: null,
+    videoDate: videoDateFromUploadDate(meta.uploadDate),
   })
 }

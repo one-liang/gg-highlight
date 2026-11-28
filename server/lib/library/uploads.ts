@@ -11,6 +11,8 @@ import { isExistingFile, isVideoFile, parseUploadName, pathKey, UPLOAD_ID_RE, VI
 interface UploadSidecar {
   fileName: string
   createdAt: string
+  /** The original file's modification time as the browser reported it (the Video Date); absent when unknown. */
+  modifiedAt?: string
 }
 
 const RM_OPTIONS = { force: true, maxRetries: 5, retryDelay: 100 } as const
@@ -54,8 +56,16 @@ function sidecarPath(config: AppConfig, uploadId: string): string {
   return path.join(uploadsDir(config), `${uploadId}.json`)
 }
 
-/** Streams an upload into <dataDir>/uploads/<uploadId><ext>. The original name is kept for the title. */
-export async function saveUpload(config: AppConfig, originalName: string, body: Readable): Promise<{ uploadId: string, filePath: string, fileName: string }> {
+/**
+ * Streams an upload into <dataDir>/uploads/<uploadId><ext>. The original name is kept for the title, and
+ * the original file's modification time (ISO, if known) for the Video Date.
+ */
+export async function saveUpload(
+  config: AppConfig,
+  originalName: string,
+  body: Readable,
+  modifiedAt: string | null = null,
+): Promise<{ uploadId: string, filePath: string, fileName: string }> {
   const fileName = cleanFileName(originalName)
   const ext = path.extname(fileName).toLowerCase()
   if (!fileName || !isVideoFile(fileName)) throw new Error('不支援的檔案格式')
@@ -69,7 +79,7 @@ export async function saveUpload(config: AppConfig, originalName: string, body: 
 
   try {
     await pipeline(body, createWriteStream(partPath))
-    const meta: UploadSidecar = { fileName, createdAt: new Date().toISOString() }
+    const meta: UploadSidecar = { fileName, createdAt: new Date().toISOString(), ...(modifiedAt ? { modifiedAt } : {}) }
     await fs.writeFile(sidecar, JSON.stringify(meta), 'utf8')
     await renameWithRetry(partPath, filePath)
   }
@@ -80,8 +90,15 @@ export async function saveUpload(config: AppConfig, originalName: string, body: 
   return { uploadId, filePath, fileName }
 }
 
+export interface ResolvedUpload {
+  filePath: string
+  fileName: string
+  /** The original file's modification time (ISO), or null when the browser did not report it. */
+  modifiedAt: string | null
+}
+
 /** Absolute path of a saved upload, or null when the id is unknown/invalid. */
-export async function resolveUpload(config: AppConfig, uploadId: string): Promise<{ filePath: string, fileName: string } | null> {
+export async function resolveUpload(config: AppConfig, uploadId: string): Promise<ResolvedUpload | null> {
   if (!isUploadId(uploadId)) return null
   let meta: Partial<UploadSidecar>
   try {
@@ -95,7 +112,19 @@ export async function resolveUpload(config: AppConfig, uploadId: string): Promis
   if (!VIDEO_EXTENSIONS.includes(ext)) return null
   const filePath = path.join(uploadsDir(config), `${uploadId}${ext}`)
   if (!(await isExistingFile(filePath))) return null
-  return { filePath, fileName }
+  const modifiedAt = typeof meta.modifiedAt === 'string' && !Number.isNaN(Date.parse(meta.modifiedAt)) ? meta.modifiedAt : null
+  return { filePath, fileName, modifiedAt }
+}
+
+/**
+ * Deletes a saved upload (its file and sidecar) that was never added: a batch cancelled in 「加入影片」.
+ * The caller checks that no video points at it. False when the id is invalid or nothing was there.
+ */
+export async function removeUpload(config: AppConfig, uploadId: string): Promise<boolean> {
+  const upload = await resolveUpload(config, uploadId)
+  if (!upload) return false
+  await Promise.all([upload.filePath, sidecarPath(config, uploadId)].map(tryRemove))
+  return true
 }
 
 /** Deletes upload files no video points at and older than olderThanMs (<= 0: any age). Returns how many were removed. */

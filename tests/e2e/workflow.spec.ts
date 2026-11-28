@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import { expect, test } from '@playwright/test'
 import {
-  chooseAndStart, deleteFromLibrary, EXPORT_TIMEOUT, FIXTURES_DIR, libraryRow, SAMPLE_EN_MKV, shot, waitForAnalysisDone,
+  batchRow, chooseInBatch, deleteFromLibrary, EXPORT_TIMEOUT, FIXTURES_DIR, libraryRow, SAMPLE_EN_MKV, shot, waitForAnalysisDone,
 } from './helpers'
 
 const TITLE = 'sample-en'
@@ -31,8 +31,8 @@ test('watch folder video: analyse, edit transcript, highlight, export, download,
   await page.getByRole('button', { name: '加入影片' }).first().click()
   const dialog = page.getByRole('dialog', { name: '加入影片' })
   await expect(dialog).toBeVisible()
-  const fileButton = dialog.getByRole('button', { name: /sample-en\.mkv/ })
-  await expect(fileButton).toBeVisible()
+  const fileCheckbox = dialog.getByRole('checkbox', { name: /sample-en\.mkv/ })
+  await expect(fileCheckbox).toBeVisible()
   await shot(page, testInfo, 'add-video-folder-tab')
 
   await dialog.getByRole('tab', { name: '上傳檔案' }).click()
@@ -40,9 +40,16 @@ test('watch folder video: analyse, edit transcript, highlight, export, download,
   await shot(page, testInfo, 'add-video-upload-tab')
   await dialog.getByRole('tab', { name: '影片資料夾' }).click()
 
-  await fileButton.click()
-  await expect(dialog.getByText('sample-en.mkv', { exact: true })).toBeVisible()
-  await chooseAndStart(dialog, page, { language: 'English', track: 2 })
+  await fileCheckbox.check()
+  await expect(dialog.getByTestId('folder-selected-count')).toHaveText('已選 1 支')
+  await dialog.getByRole('button', { name: '下一步' }).click()
+  // the pending list: the probe result (length, resolution) before the choices
+  const pending = batchRow(dialog, 'sample-en.mkv')
+  await expect(pending).toContainText('1280×720')
+  await chooseInBatch(dialog, page, 'sample-en.mkv', { language: 'English', track: 2 })
+  await shot(page, testInfo, 'add-video-pending-list')
+  await dialog.getByRole('button', { name: '加入 1 支' }).click()
+  await expect(dialog).toBeHidden()
 
   // ---- wait for the analysis ----
   const row = await waitForAnalysisDone(page, TITLE)
@@ -204,8 +211,9 @@ test('watch folder video: analyse, edit transcript, highlight, export, download,
 
   // the file can be picked again
   await page.getByRole('button', { name: '加入影片' }).first().click()
-  await expect(dialog.getByRole('button', { name: /sample-en\.mkv/ })).toBeEnabled()
-  await expect(dialog.getByRole('button', { name: /sample-en\.mkv/ })).not.toContainText('已在影片庫')
+  const fileItem = dialog.getByRole('listitem').filter({ hasText: 'sample-en.mkv' })
+  await expect(fileItem.getByRole('checkbox')).toBeEnabled()
+  await expect(fileItem).not.toContainText('已在影片庫')
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
 })

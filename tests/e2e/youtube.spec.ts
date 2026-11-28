@@ -1,8 +1,9 @@
 // Milestone 3 through the UI, with the fake yt-dlp playwright.config.ts sets up (the video id in the
-// link picks its scenario; a download copies the 60 s highlights-zh.mkv fixture): YouTube tab → link
-// → 讀取影片資訊 → preview → 下載並開始分析 → the chat and heatmap Signals are used → 在 YouTube 開啟
-// → the same link again is a duplicate → removing the video deletes its downloads. Also the link and
-// probe errors, and removing a video while its download is still running.
+// link picks its scenario; a download copies the 60 s highlights-zh.mkv fixture): YouTube tab → links,
+// one per line → 讀取影片資訊 → the pending list → 加入 → the chat and heatmap Signals are used → 在
+// YouTube 開啟 → the same link again is 已在影片庫 → removing the video deletes its downloads. Also the
+// link and probe errors (each on its own row), a batch with a failed row, and removing a video while
+// its download is still running.
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, type Locator, type Page, test } from '@playwright/test'
@@ -11,7 +12,7 @@ import { DOWNLOAD_HINT } from '../../app/utils/analysis'
 import { YOUTUBE_RIGHTS_NOTICE } from '../../app/utils/youtube'
 import { YTDLP_ERROR_MESSAGES } from '../../server/lib/youtube/errors'
 import { FAKE_YTDLP_IDS } from '../../server/lib/youtube/test-helpers/fake-yt-dlp.mjs'
-import { deleteFromLibrary, libraryRow, setOllamaScenario, shot, videoIdOf, waitForAnalysisDone, waitForAnalysisFinished } from './helpers'
+import { batchRow, deleteFromLibrary, libraryRow, setOllamaScenario, shot, videoIdOf, waitForAnalysisDone, waitForAnalysisFinished } from './helpers'
 
 const ids = FAKE_YTDLP_IDS
 /** The fake's title for a live stream replay. */
@@ -42,12 +43,16 @@ async function openYoutubeTab(page: Page): Promise<Locator> {
   return dialog
 }
 
-/** Types the link and presses 讀取影片資訊. */
-async function probe(dialog: Locator, url: string): Promise<void> {
-  await dialog.getByTestId('youtube-url-input').fill(url)
+/** Types the links, one per line, and presses 讀取影片資訊. */
+async function probe(dialog: Locator, ...urls: string[]): Promise<void> {
+  await dialog.getByTestId('youtube-url-input').fill(urls.join('\n'))
   await expect(dialog.getByTestId('youtube-probe-button')).toBeEnabled()
   await dialog.getByRole('button', { name: '讀取影片資訊' }).click()
+  await expect(dialog.getByTestId('add-batch-list')).toBeVisible()
 }
+
+/** The pending-list row of a link that could not be read (named by the link until it is). */
+const linkRow = (dialog: Locator, url: string) => batchRow(dialog, url)
 
 test('YouTube link: probe, download and analyse with chat and heatmap, duplicate, remove', async ({ page }, testInfo) => {
   const id = ids.vodChat
@@ -59,32 +64,29 @@ test('YouTube link: probe, download and analyse with chat and heatmap, duplicate
   const dialog = await openYoutubeTab(page)
   await probe(dialog, `https://youtu.be/${id}?si=x`)
 
-  // ---- the preview: a live stream replay with a chat replay and a heatmap, and the rights notice ----
-  const preview = dialog.getByTestId('youtube-preview')
-  await expect(preview).toBeVisible()
-  await expect(preview).toContainText(title)
+  // ---- the pending list: a live stream replay with a chat replay and a heatmap, and the rights notice ----
+  const preview = batchRow(dialog, title)
+  await expect(preview).toHaveAttribute('data-status', 'ready', { timeout: 60_000 })
   await expect(preview).toContainText('測試頻道')
-  await expect(dialog.getByText('長度', { exact: true })).toBeVisible()
-  await expect(dialog.getByTestId('youtube-kind')).toHaveText('直播重播')
-  await expect(dialog.getByTestId('youtube-chat')).toHaveText('有')
-  await expect(dialog.getByTestId('youtube-heatmap')).toHaveText('有')
+  await expect(preview).toContainText('1:00')
+  await expect(preview).toContainText('上傳於 2026/11/01')
+  await expect(preview.getByTestId('youtube-kind')).toHaveText('直播重播')
+  await expect(preview.getByTestId('youtube-chat')).toHaveText('聊天室重播：有')
+  await expect(preview.getByTestId('youtube-heatmap')).toHaveText('重播熱度：有')
   await expect(dialog.getByTestId('youtube-rights-notice')).toContainText(YOUTUBE_RIGHTS_NOTICE)
-  await expect(dialog.getByTestId('youtube-duplicate')).toHaveCount(0)
   // one audio track after the download: nothing to choose
-  await expect(dialog.getByRole('combobox')).toHaveCount(0)
+  await expect(preview.getByRole('combobox', { name: /分析用音軌/ })).toHaveCount(0)
   // the video's language (zh-TW) preselects 中文
-  const chinese = dialog.getByRole('radio', { name: '中文（含中英夾雜）' })
-  await expect(chinese).toBeChecked()
-  await chinese.check()
+  await expect(preview.getByRole('combobox', { name: `「${title}」的語言` })).toContainText('中文（含中英夾雜）')
   await shot(page, testInfo, 'm3-youtube-preview')
 
-  // ---- 下載並開始分析 ----
+  // ---- 加入 1 支 ----
   const added = page.waitForResponse(res => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/videos')
-  await dialog.getByTestId('youtube-submit').click()
+  await dialog.getByRole('button', { name: '加入 1 支' }).click()
   const addRes = await added
   expect(addRes.status()).toBe(200)
   const video = (await addRes.json()) as SourceVideo
-  expect(video).toMatchObject({ title, sourceKind: 'youtube', youtubeUrl: watchUrl(id), filePath: null, media: null, language: 'zh', audioTrack: 0 })
+  expect(video).toMatchObject({ title, sourceKind: 'youtube', youtubeUrl: watchUrl(id), filePath: null, media: null, language: 'zh', audioTrack: 0, videoDate: '2026-11-01T00:00:00.000Z' })
   await expect(dialog).toBeHidden()
 
   // the library row shows the YouTube length and channel before the download
@@ -93,6 +95,7 @@ test('YouTube link: probe, download and analyse with chat and heatmap, duplicate
   await expect(row.getByText('YouTube', { exact: true })).toBeVisible()
   await expect(row).toContainText('測試頻道')
   await expect(row).toContainText('1:00')
+  await expect(row.getByTestId('video-date')).toHaveText('影片日期 2026/11/01')
 
   // ---- the video page while the Analysis runs: a YouTube 'full' run starts with 下載影片 (the fake
   // download takes about a second, so the list of steps is what can be seen reliably here; the
@@ -133,15 +136,16 @@ test('YouTube link: probe, download and analyse with chat and heatmap, duplicate
   await expect(page.getByTestId('youtube-channel')).toContainText('測試頻道')
   await shot(page, testInfo, 'm3-youtube-video')
 
-  // ---- the same link again: 這支影片已在影片庫, with a link to the video ----
+  // ---- the same link again: 已在影片庫 (skipped), with a link to the video ----
   await page.getByRole('link', { name: '影片庫' }).first().click()
   await expect(page.getByRole('heading', { name: '影片庫', level: 1 })).toBeVisible()
   await waitForAnalysisDone(page, title)
   const again = await openYoutubeTab(page)
   await probe(again, watchUrl(id))
-  const duplicate = again.getByTestId('youtube-duplicate')
-  await expect(duplicate).toContainText('這支影片已在影片庫')
-  await expect(again.getByTestId('youtube-submit')).toBeDisabled()
+  const duplicate = batchRow(again, title)
+  await expect(duplicate).toHaveAttribute('data-status', 'in-library')
+  await expect(duplicate).toContainText('已在影片庫')
+  await expect(again.getByRole('button', { name: '加入 0 支' })).toBeDisabled()
   await duplicate.getByRole('link', { name: '前往影片頁' }).click()
   await expect(again).toBeHidden()
   await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()
@@ -153,12 +157,12 @@ test('YouTube link: probe, download and analyse with chat and heatmap, duplicate
   expect(downloadsOf(video.id)).toEqual([])
 })
 
-test('YouTube link errors: playlist, not YouTube, private video, live and upcoming streams; English preselect', async ({ page }, testInfo) => {
+test('YouTube link errors: playlist, not YouTube, duplicates, private video, live and upcoming streams; English preselect', async ({ page }, testInfo) => {
   await page.goto('/')
   const dialog = await openYoutubeTab(page)
   const input = dialog.getByTestId('youtube-url-input')
   const button = dialog.getByTestId('youtube-probe-button')
-  const probeError = dialog.getByTestId('youtube-probe-error')
+  const summary = dialog.getByTestId('youtube-lines-summary')
 
   // nothing typed yet: no message, nothing to read
   await expect(button).toBeDisabled()
@@ -175,37 +179,108 @@ test('YouTube link errors: playlist, not YouTube, private video, live and upcomi
   await expect(button).toBeDisabled()
   await shot(page, testInfo, 'm3-youtube-playlist')
 
-  // errors from yt-dlp, in Chinese (422 from POST /api/youtube/probe)
-  await probe(dialog, watchUrl(ids.private))
-  await expect(probeError).toContainText(YTDLP_ERROR_MESSAGES.private!)
-  await expect(probeError).toContainText('這是私人影片，無法下載')
-  await expect(dialog.getByTestId('youtube-preview')).toHaveCount(0)
-  await shot(page, testInfo, 'm3-youtube-private')
-  // the error texts say 按「重試」: the alert has that button, and it reads the link again
-  const reprobe = page.waitForResponse(res => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/youtube/probe')
-  await probeError.getByRole('button', { name: '重試' }).click()
-  expect((await reprobe).status()).toBe(422)
-  await expect(probeError).toContainText('這是私人影片，無法下載')
+  // one link per line: the same video twice counts once, a playlist line is listed but not read
+  const playlist = 'https://www.youtube.com/playlist?list=PL1234567890abcdef'
+  await input.fill([
+    watchUrl(ids.private),
+    `https://www.youtube.com/live/${ids.liveNow}`,
+    '',
+    watchUrl(ids.upcoming),
+    `https://youtu.be/${ids.private}?si=x`,
+    playlist,
+    watchUrl(ids.noChat),
+  ].join('\n'))
+  await expect(summary).toHaveText('4 支影片・重複的 1 個連結已合併・1 行不能加入')
+  const probes: string[] = []
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/youtube/probe') probes.push(req.url())
+  })
+  await button.click()
+  await expect(dialog.getByTestId('add-batch-row')).toHaveCount(5)
 
-  await probe(dialog, `https://www.youtube.com/live/${ids.liveNow}`)
-  await expect(probeError).toContainText('還在直播中或還沒開始的直播不能加入，結束後再來')
-  await expect(probeError).not.toContainText('私人影片')
-  await expect(dialog.getByTestId('youtube-preview')).toHaveCount(0)
+  // errors from yt-dlp, in Chinese (422 from POST /api/youtube/probe), each on its row
+  const priv = linkRow(dialog, watchUrl(ids.private))
+  await expect(priv).toHaveAttribute('data-status', 'failed', { timeout: 60_000 })
+  await expect(priv.getByTestId('add-batch-row-error')).toHaveText(YTDLP_ERROR_MESSAGES.private!)
+  await expect(priv).toContainText('這是私人影片，無法下載')
+  await shot(page, testInfo, 'm3-youtube-private')
+  // the error texts say 按「重試」: the row has that button, and it reads the link again
+  const reprobe = page.waitForResponse(res => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/youtube/probe')
+  await priv.getByRole('button', { name: '重試' }).click()
+  expect((await reprobe).status()).toBe(422)
+  await expect(priv).toHaveAttribute('data-status', 'failed')
+  await expect(priv).toContainText('這是私人影片，無法下載')
+
+  const live = linkRow(dialog, `https://www.youtube.com/live/${ids.liveNow}`)
+  await expect(live).toHaveAttribute('data-status', 'failed')
+  await expect(live).toContainText('還在直播中或還沒開始的直播不能加入，結束後再來')
+  await expect(live).not.toContainText('私人影片')
 
   // a stream that has not started (yt-dlp reports it as an ERROR line, not as live_status)
-  await probe(dialog, watchUrl(ids.upcoming))
-  await expect(probeError).toContainText('還在直播中或還沒開始的直播不能加入，結束後再來')
-  await expect(probeError).not.toContainText('ERROR')
+  const upcoming = linkRow(dialog, watchUrl(ids.upcoming))
+  await expect(upcoming).toHaveAttribute('data-status', 'failed')
+  await expect(upcoming).toContainText('還在直播中或還沒開始的直播不能加入，結束後再來')
+  await expect(upcoming).not.toContainText('ERROR')
+
+  // the playlist line was never sent to YouTube, and cannot be retried
+  const playlistRow = linkRow(dialog, playlist)
+  await expect(playlistRow).toHaveAttribute('data-status', 'failed')
+  await expect(playlistRow).toContainText('不支援播放清單或頻道，請貼單一影片的連結')
+  await expect(playlistRow.getByRole('button', { name: '重試' })).toHaveCount(0)
 
   // an English video preselects English (the other fake videos are zh-TW, like the default)
-  await probe(dialog, watchUrl(ids.noChat))
-  await expect(dialog.getByTestId('youtube-preview')).toBeVisible()
-  await expect(dialog.getByRole('radio', { name: 'English' })).toBeChecked()
-  await expect(dialog.getByRole('radio', { name: '中文（含中英夾雜）' })).not.toBeChecked()
+  const english = batchRow(dialog, `測試影片 ${ids.noChat}`)
+  await expect(english).toHaveAttribute('data-status', 'ready')
+  await expect(english.getByRole('combobox', { name: /的語言$/ })).toContainText('English')
+  // 4 links read, plus the retry; the duplicate and the playlist line were not sent
+  expect(probes).toHaveLength(5)
 
-  // nothing was added
+  // nothing was added: close without adding (no uploads, so no question)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
   const videos = (await (await page.request.get('/api/videos')).json()) as SourceVideo[]
   expect(videos.filter(v => v.sourceKind === 'youtube')).toEqual([])
+})
+
+test('YouTube links in one batch: added in one go, the failed one stays with its reason', async ({ page }) => {
+  await page.goto('/')
+  const dialog = await openYoutubeTab(page)
+  await probe(dialog, watchUrl(ids.noHeatmap), watchUrl(ids.private), watchUrl(ids.noChat))
+  const noHeatmap = batchRow(dialog, titleOf(ids.noHeatmap))
+  const noChat = batchRow(dialog, `測試影片 ${ids.noChat}`)
+  await expect(noHeatmap).toHaveAttribute('data-status', 'ready', { timeout: 60_000 })
+  await expect(noChat).toHaveAttribute('data-status', 'ready')
+  await expect(linkRow(dialog, watchUrl(ids.private))).toHaveAttribute('data-status', 'failed')
+
+  // 語言全部套用, then one row back to 中文
+  await dialog.getByRole('button', { name: '語言全部套用：English' }).click()
+  const noHeatmapLanguage = noHeatmap.getByRole('combobox', { name: `「${titleOf(ids.noHeatmap)}」的語言` })
+  await expect(noHeatmapLanguage).toContainText('English')
+  await expect(noChat.getByRole('combobox', { name: `「測試影片 ${ids.noChat}」的語言` })).toContainText('English')
+  await noHeatmapLanguage.click()
+  await page.getByRole('option', { name: '中文（含中英夾雜）', exact: true }).click()
+  await expect(noHeatmapLanguage).toContainText('中文（含中英夾雜）')
+
+  const bodies: unknown[] = []
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/videos') bodies.push(req.postDataJSON())
+  })
+  await dialog.getByRole('button', { name: '加入 2 支' }).click()
+
+  // the failed row keeps the dialog open; the others are added (same upload date: as listed)
+  await expect(noHeatmap).toHaveAttribute('data-status', 'added')
+  await expect(noChat).toHaveAttribute('data-status', 'added')
+  await expect(dialog).toContainText('標紅的影片無法加入')
+  await expect(dialog.getByTestId('add-batch-summary')).toHaveText('已加入 2 支・1 支無法加入')
+  expect(bodies).toEqual([
+    { sourceKind: 'youtube', youtubeUrl: watchUrl(ids.noHeatmap), language: 'zh', audioTrack: 0 },
+    { sourceKind: 'youtube', youtubeUrl: watchUrl(ids.noChat), language: 'en', audioTrack: 0 },
+  ])
+
+  await dialog.getByTestId('add-batch-close').click()
+  await expect(dialog).toBeHidden()
+  await expect(libraryRow(page, titleOf(ids.noHeatmap))).toBeVisible()
+  await expect(libraryRow(page, `測試影片 ${ids.noChat}`)).toBeVisible()
 })
 
 test('YouTube download in progress: 下載影片 is shown, and removing the video stops it and deletes the partial download', async ({ page }) => {
@@ -216,8 +291,8 @@ test('YouTube download in progress: 下載影片 is shown, and removing the vide
   await page.goto('/')
   const dialog = await openYoutubeTab(page)
   await probe(dialog, watchUrl(id))
-  await expect(dialog.getByTestId('youtube-preview')).toContainText(title)
-  await dialog.getByTestId('youtube-submit').click()
+  await expect(batchRow(dialog, title)).toHaveAttribute('data-status', 'ready', { timeout: 60_000 })
+  await dialog.getByRole('button', { name: '加入 1 支' }).click()
   await expect(dialog).toBeHidden()
 
   // the library row: the running step is 下載影片

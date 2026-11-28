@@ -304,6 +304,8 @@ describe('a watch-folder video end to end', () => {
     expect(['queued', 'running']).toContain(video.analysis.status)
     expect(video.media?.audioTracks).toHaveLength(2)
     expect(video).not.toHaveProperty('previewPath')
+    // Video Date: the recording's modification time
+    expect(video.videoDate).toBe(fs.statSync(mkvPath).mtime.toISOString())
 
     const again = await api(base, 'POST', '/api/videos', { sourceKind: 'watch-folder', filePath: path.join(watchDir, '.', '直播 測試.mkv'), language: 'zh', audioTrack: 0 })
     expect(again.status).toBe(409)
@@ -668,8 +670,12 @@ describe('uploads', () => {
 
     const res = await api<SourceVideo>(base, 'POST', '/api/videos', { sourceKind: 'upload', uploadId: upload.uploadId, language: 'en', audioTrack: 0 })
     expect(res.status).toBe(200)
-    expect(res.body).toMatchObject({ title: '上傳 影片', sourceKind: 'upload' })
+    // no X-File-Modified with the upload: the Video Date is the time it was added
+    expect(res.body).toMatchObject({ title: '上傳 影片', sourceKind: 'upload', videoDate: res.body.createdAt })
     expect((await api(base, 'POST', '/api/videos', { sourceKind: 'upload', uploadId: upload.uploadId, language: 'en', audioTrack: 0 })).status).toBe(409)
+    // an added upload cannot be deleted on its own
+    const delAdded = await api(base, 'DELETE', `/api/uploads/${upload.uploadId}`)
+    expect([delAdded.status, delAdded.body.statusMessage]).toEqual([409, '這個上傳檔已經加入影片庫，不能單獨刪除'])
 
     const done = await waitForAnalysis(res.body.id)
     expect(done.analysis.status).toBe('done')
@@ -679,6 +685,43 @@ describe('uploads', () => {
     expect(del.status).toBe(200)
     expect(fs.existsSync(path.join(dataDir, 'uploads', `${upload.uploadId}.mp4`))).toBe(false)
     expect(fs.existsSync(path.join(dataDir, 'uploads', `${upload.uploadId}.json`))).toBe(false)
+  })
+
+  it('keeps the original file\'s modification time (X-File-Modified) as the Video Date', async () => {
+    const fx = fixtures()
+    const modified = Date.UTC(2026, 10, 20, 13, 5, 7)
+    const up = await uploadFile(base, fx.sampleEnMp4, { 'x-file-name': encodeURIComponent('有日期.mp4'), 'x-file-modified': String(modified) })
+    expect(up.status).toBe(200)
+    const res = await api<SourceVideo>(base, 'POST', '/api/videos', { sourceKind: 'upload', uploadId: (up.body as UploadResult).uploadId, language: 'en', audioTrack: 0 })
+    expect(res.status).toBe(200)
+    expect(res.body.videoDate).toBe('2026-11-20T13:05:07.000Z')
+
+    // a broken header is ignored (the added time)
+    const odd = await uploadFile(base, fx.sampleEnMp4, { 'x-file-name': encodeURIComponent('怪日期.mp4'), 'x-file-modified': 'yesterday' })
+    const oddVideo = await api<SourceVideo>(base, 'POST', '/api/videos', { sourceKind: 'upload', uploadId: (odd.body as UploadResult).uploadId, language: 'en', audioTrack: 0 })
+    expect(oddVideo.body.videoDate).toBe(oddVideo.body.createdAt)
+
+    for (const v of [res.body, oddVideo.body]) {
+      await waitForAnalysis(v.id)
+      expect((await api(base, 'DELETE', `/api/videos/${v.id}`)).status).toBe(200)
+    }
+  })
+
+  it('DELETE /api/uploads/:id removes an upload that was never added (a cancelled batch)', async () => {
+    const fx = fixtures()
+    const up = await uploadFile(base, fx.sampleEnMp4, { 'x-file-name': encodeURIComponent('取消.mp4') })
+    const { uploadId } = up.body as UploadResult
+    const files = () => fs.readdirSync(path.join(dataDir, 'uploads')).filter(n => n.startsWith(uploadId)).sort()
+    expect(files()).toEqual([`${uploadId}.json`, `${uploadId}.mp4`])
+
+    const del = await api(base, 'DELETE', `/api/uploads/${uploadId}`)
+    expect([del.status, del.body]).toEqual([200, { ok: true, removed: true }])
+    expect(files()).toEqual([])
+    // already gone is fine; a bad id is not
+    expect((await api(base, 'DELETE', `/api/uploads/${uploadId}`)).body).toEqual({ ok: true, removed: false })
+    expect((await api(base, 'DELETE', '/api/uploads/..%2Fsecret')).status).toBe(400)
+    // and it can no longer be added
+    expect((await api(base, 'POST', '/api/videos', { sourceKind: 'upload', uploadId, language: 'en', audioTrack: 0 })).status).toBe(404)
   })
 })
 
@@ -883,6 +926,8 @@ describe('YouTube (fake yt-dlp)', () => {
       media: null,
       fileMissing: false,
       analysis: { mode: 'full' },
+      // the YouTube upload date
+      videoDate: '2026-11-01T00:00:00.000Z',
     })
     expect(['queued', 'running']).toContain(video.analysis.status)
 
@@ -1075,6 +1120,39 @@ describe('restart recovery (startup plugin)', () => {
     try {
       await waitUntil(async () => next.output().includes('清掉 3 個不屬於任何影片的下載檔'), 10_000)
       expect(fs.readdirSync(downloads).sort()).toEqual([...kept, `${orphan}.folder`].sort())
+    }
+    finally {
+      await next.stop()
+    }
+  })
+
+  it('fills in the Video Date of videos added before it existed', async () => {
+    const caseDir = await fsp.mkdtemp(path.join(tmp, 'video-date-'))
+    const env = { GG_DATA_DIR: path.join(caseDir, 'data'), GG_FONTS_DIR: fontsDir(), GG_TRANSCRIBER_CMD: JSON.stringify([process.execPath, FAKE_TRANSCRIBER]) }
+    const first = await startServer(env)
+    let id = ''
+    try {
+      expect((await api(first.url, 'PUT', '/api/settings', { watchFolders: [watchDir] })).status).toBe(200)
+      const added = await api<SourceVideo>(first.url, 'POST', '/api/videos', { sourceKind: 'watch-folder', filePath: mp4Path, language: 'en', audioTrack: 0 })
+      expect(added.status).toBe(200)
+      id = added.body.id
+      await waitUntil(async () => (await api<SourceVideo>(first.url, 'GET', `/api/videos/${id}`)).body.analysis.status === 'done')
+    }
+    finally {
+      await first.stop()
+    }
+
+    // as a database from before schema version 4 left it
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(path.join(caseDir, 'data', 'gg-highlight.db'))
+    db.prepare('UPDATE videos SET video_date = NULL').run()
+    db.close()
+
+    const next = await startServer(env)
+    try {
+      await waitUntil(async () => next.output().includes('補上 1 支影片的影片日期'), 10_000)
+      const video = await api<SourceVideo>(next.url, 'GET', `/api/videos/${id}`)
+      expect(video.body.videoDate).toBe(fs.statSync(mp4Path).mtime.toISOString())
     }
     finally {
       await next.stop()

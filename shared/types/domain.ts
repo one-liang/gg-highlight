@@ -160,6 +160,12 @@ export interface SourceVideo {
    * was deleted; a 'full' run downloads it again (false before the first download finishes).
    */
   fileMissing: boolean
+  /**
+   * Video Date (GLOSSARY「影片日期」), ISO: when the video happened, used for ordering. A local file's
+   * modification time (an upload's original file as the browser reported it), a YouTube video's upload
+   * date (midnight UTC of uploadDate), else the time it was added.
+   */
+  videoDate: string
   createdAt: string
 }
 

@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type AppConfig, clipsDir, isInside, loadConfig, uploadsDir, videoWorkDir } from '../config'
 import type { YoutubeMeta } from '../../../shared/types/domain'
 import type { VideoRecord } from '../db'
+import { createRepositories, openDatabase } from '../db'
 import {
-  cleanupOrphanDownloads, cleanupOrphanUploads, deleteInsideDataDir, downloadsDir, isInWatchFolders, listDownloadFiles,
-  listWatchFolderFiles, ownedPaths, pathKey, removeVideoFiles, resolveUpload, saveUpload, toSourceVideo, VIDEO_EXTENSIONS,
+  backfillVideoDates, cleanupOrphanDownloads, cleanupOrphanUploads, deleteInsideDataDir, downloadsDir, isInWatchFolders,
+  listDownloadFiles, listWatchFolderFiles, ownedPaths, pathKey, removeUpload, removeVideoFiles, resolveUpload, saveUpload,
+  toSourceVideo, VIDEO_EXTENSIONS,
 } from './index'
 
 let root: string
@@ -43,6 +45,7 @@ function record(overrides: Partial<VideoRecord> = {}): VideoRecord {
     media: null,
     analysis: { status: 'done', mode: 'full', version: 2, signals: null, step: null, progress: 1, error: null, startedAt: null, finishedAt: null },
     previewPath: null,
+    videoDate: '2026-01-01T00:00:00.000Z',
     createdAt: '2026-01-01T00:00:00.000Z',
     ...overrides,
   }
@@ -163,7 +166,27 @@ describe('uploads', () => {
     expect(sidecar).toEqual({ fileName: '我的 錄影.MP4', createdAt: expect.any(String) })
     expect(fs.readdirSync(uploadsDir(config)).sort()).toEqual([`${saved.uploadId}.json`, `${saved.uploadId}.mp4`].sort())
 
-    expect(await resolveUpload(config, saved.uploadId)).toEqual({ filePath: saved.filePath, fileName: '我的 錄影.MP4' })
+    expect(await resolveUpload(config, saved.uploadId)).toEqual({ filePath: saved.filePath, fileName: '我的 錄影.MP4', modifiedAt: null })
+  })
+
+  it('keeps the original file\'s modification time for the Video Date', async () => {
+    const saved = await saveUpload(config, 'a.mp4', Readable.from([Buffer.from('x')]), '2026-11-20T13:05:07.000Z')
+    const sidecar = JSON.parse(fs.readFileSync(path.join(uploadsDir(config), `${saved.uploadId}.json`), 'utf8'))
+    expect(sidecar).toEqual({ fileName: 'a.mp4', createdAt: expect.any(String), modifiedAt: '2026-11-20T13:05:07.000Z' })
+    expect((await resolveUpload(config, saved.uploadId))?.modifiedAt).toBe('2026-11-20T13:05:07.000Z')
+
+    // a sidecar with a broken time reads as unknown
+    fs.writeFileSync(path.join(uploadsDir(config), `${saved.uploadId}.json`), JSON.stringify({ fileName: 'a.mp4', createdAt: 'x', modifiedAt: 'not a date' }))
+    expect((await resolveUpload(config, saved.uploadId))?.modifiedAt).toBeNull()
+  })
+
+  it('removeUpload deletes the copy and its sidecar, and nothing for unknown ids', async () => {
+    const saved = await saveUpload(config, 'a.mp4', Readable.from([Buffer.from('x')]))
+    const other = await saveUpload(config, 'b.mkv', Readable.from([Buffer.from('y')]))
+    expect(await removeUpload(config, saved.uploadId)).toBe(true)
+    expect(fs.readdirSync(uploadsDir(config)).sort()).toEqual([`${other.uploadId}.json`, `${other.uploadId}.mkv`].sort())
+    expect(await removeUpload(config, saved.uploadId)).toBe(false)
+    expect(await removeUpload(config, '../secret')).toBe(false)
   })
 
   it('keeps only the base name of the original file name', async () => {
@@ -504,5 +527,47 @@ describe('toSourceVideo', () => {
 
     expect((await toSourceVideo(record({ filePath: path.join(root, 'gone.mkv') }))).fileMissing).toBe(true)
     expect((await toSourceVideo(record({ sourceKind: 'youtube', filePath: null }))).fileMissing).toBe(false)
+  })
+})
+
+describe('backfillVideoDates', () => {
+  const youtube = (uploadDate: string | null): YoutubeMeta => ({
+    id: 'dQw4w9WgXcQ', channel: null, durationSec: 60, liveStatus: 'not_live', uploadDate, chatAvailable: false, heatmapAvailable: false,
+  })
+
+  it('fills videos added before the Video Date: upload date, Watch Folder mtime, else the added time', async () => {
+    const db = openDatabase(':memory:')
+    try {
+      const repos = createRepositories(db)
+      const base = { youtubeUrl: null, youtube: null, language: 'zh' as const, audioTrack: 0, media: null }
+      const recording = write(path.join(root, 'recordings', 'rec.mkv'), 'x', new Date('2026-03-04T05:06:07.000Z'))
+      const folder = repos.videos.insert({ ...base, title: 'folder', sourceKind: 'watch-folder', filePath: recording })
+      const gone = repos.videos.insert({ ...base, title: 'gone', sourceKind: 'watch-folder', filePath: path.join(root, 'recordings', 'gone.mkv') })
+      const upload = repos.videos.insert({ ...base, title: 'upload', sourceKind: 'upload', filePath: recording })
+      const yt = repos.videos.insert({ ...base, title: 'yt', sourceKind: 'youtube', filePath: null, youtube: youtube('2025-12-24') })
+      const ytNoDate = repos.videos.insert({ ...base, title: 'yt2', sourceKind: 'youtube', filePath: null, youtube: { ...youtube(null), id: 'aaaaaaaaaaa' } })
+      const fresh = repos.videos.insert({ ...base, title: 'new', sourceKind: 'watch-folder', filePath: recording, videoDate: '2020-01-01T00:00:00.000Z' })
+      // as if added before schema version 4 (all but the last)
+      db.prepare('UPDATE videos SET video_date = NULL WHERE id != ?').run(fresh.id)
+      expect(repos.videos.listMissingVideoDate().map(v => v.title)).toEqual(['folder', 'gone', 'upload', 'yt', 'yt2'])
+      // until it is filled, the Video Date reads as the added time
+      expect(repos.videos.get(folder.id)!.videoDate).toBe(folder.createdAt)
+
+      expect(await backfillVideoDates(repos)).toBe(5)
+      expect(repos.videos.get(folder.id)!.videoDate).toBe('2026-03-04T05:06:07.000Z')
+      expect(repos.videos.get(gone.id)!.videoDate).toBe(gone.createdAt)
+      // an upload's copy was written at upload time: not a recording time
+      expect(repos.videos.get(upload.id)!.videoDate).toBe(upload.createdAt)
+      expect(repos.videos.get(yt.id)!.videoDate).toBe('2025-12-24T00:00:00.000Z')
+      expect(repos.videos.get(ytNoDate.id)!.videoDate).toBe(ytNoDate.createdAt)
+      expect(repos.videos.get(fresh.id)!.videoDate).toBe('2020-01-01T00:00:00.000Z')
+
+      // once only
+      expect(repos.videos.listMissingVideoDate()).toEqual([])
+      expect(await backfillVideoDates(repos)).toBe(0)
+    }
+    finally {
+      db.close()
+    }
   })
 })
