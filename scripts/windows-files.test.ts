@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_OLLAMA_MODEL } from './doctor.mjs'
+import { DEFAULT_OLLAMA_MODEL, DEFAULT_OLLAMA_URL } from './doctor.mjs'
 import { MIN_PNPM_VERSION } from './lib/common.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -70,8 +70,20 @@ describe('setup.ps1', () => {
     const step = text.slice(text.indexOf('# ---- 9.'), text.indexOf('# ---- 10.'))
     expect(step).toMatch(/\$env:GG_OLLAMA_MODEL/)
     expect(step).toMatch(/\$OllamaUrl -eq 'off'/)
-    expect(step).toMatch(/Test-OllamaModel \$OllamaModel/)
-    expect(text).toMatch(/& ollama list 2>\$null/)
+    // Asks the server over HTTP: capturing `ollama list` hangs while the app it starts keeps the output open.
+    expect(text).toContain(`$DefaultOllamaUrl = '${DEFAULT_OLLAMA_URL}'`)
+    expect(psCode(text)).not.toMatch(/ollama list/)
+    expect(text).toMatch(/Invoke-RestMethod -Uri \(\$Url \+ '\/api\/tags'\) -TimeoutSec \d+/)
+    expect(step).toMatch(/\$modelState = Get-OllamaModelState \$OllamaServer \$OllamaModel/)
+    // Only the default local server is started, detached, with a bounded wait; still down is only a note.
+    expect(step).toMatch(/\(\$OllamaServer -eq \$DefaultOllamaUrl\)/)
+    expect(step).toMatch(/Start-OllamaApp/)
+    expect(step).toMatch(/Wait-OllamaModelState \$OllamaServer \$OllamaModel \d+/)
+    expect(step).toMatch(/Add-Note \('連不到 Ollama/)
+    expect(text).not.toMatch(/Start-Process[^\n]*-Wait/)
+    const down = step.indexOf('$modelState -eq \'down\') {')
+    expect(down).toBeGreaterThan(0)
+    expect(down).toBeLessThan(step.indexOf('& ollama pull'))
     // Inherits the console so the user sees the download progress; a failure is only a note.
     expect(step).toMatch(/^\s*& ollama pull \$OllamaModel\s*$/m)
     expect(step).toMatch(/Add-Note \('Ollama 模型 '/)
