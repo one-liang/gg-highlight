@@ -213,7 +213,7 @@ node scripts\doctor.mjs
 | 語音辨識環境顯示「CUDA 裝置 0 個」 | 找不到可用的 NVIDIA 顯示卡，語音辨識會改用 CPU，非常慢。請確認有 NVIDIA 顯示卡、到 [NVIDIA 官網](https://www.nvidia.com/Download/index.aspx) 更新驅動程式，再重新執行 doctor。所需的 CUDA 函式庫（cuBLAS）已經由 Python 環境自動安裝，不用另外裝 CUDA Toolkit。想強制用 CPU：設定環境變數 `GG_ASR_DEVICE=cpu`。 |
 | NVENC 硬體編碼無法使用 | 輸出剪輯會自動改用 CPU（libx264）編碼，結果一樣只是比較慢。NVENC 偶爾失敗（例如 OBS 正在用 NVENC 錄影）時，那一次也會自動改用 CPU 重新編碼。請更新顯示卡驅動程式，並使用 setup.bat 安裝的 Gyan.FFmpeg。想強制用 CPU：`GG_VIDEO_ENCODER=libx264`。 |
 | 字幕字型缺少、字幕變成方塊 | 執行 `node scripts\fetch-fonts.mjs`。下載不了的話，手動下載 [NotoSansCJKtc-Bold.otf](https://github.com/notofonts/noto-cjk/raw/main/Sans/OTF/TraditionalChinese/NotoSansCJKtc-Bold.otf) 放進專案的 `fonts\` 資料夾。 |
-| 「連接埠 3939 已經被其他程式使用」 | 可能 gg-highlight 已經開著（直接用瀏覽器開 http://127.0.0.1:3939 即可），或是別的程式占用了。換一個連接埠：在命令提示字元執行 `set PORT=4000` 再執行 `start.bat`。 |
+| 雙擊 `start.bat` 好像沒反應，或顯示「連接埠 3939 已經被其他程式使用」 | 顯示「已經在執行中」代表 gg-highlight 已經開著：直接用瀏覽器開 http://127.0.0.1:3939 即可。顯示「已經被其他程式使用」時，它會列出占用的程式：如果還有舊的 gg-highlight 黑色視窗，先關掉再雙擊 `start.bat`；占用的是 `node.exe` 又找不到視窗，照畫面上的 `taskkill` 指令結束它，或重新開機。也可以換一個連接埠：在命令提示字元執行 `set PORT=4000` 再執行 `start.bat`。視窗一閃就關掉時，在專案資料夾的網址列輸入 `cmd` 按 Enter，再執行 `start.bat`，訊息就會留在畫面上。 |
 | 「這次的候選依據」顯示「連不到 Ollama」 | Ollama 沒有在執行或沒有安裝。從開始功能表打開 Ollama（沒有的話重新執行 `setup.bat`，或到 [ollama.com](https://ollama.com/download) 安裝），再對影片按「重新分析」→「只重新找精華片段」。`node scripts\doctor.mjs` 會顯示 Ollama 的狀態。 |
 | 「這次的候選依據」顯示還沒有模型（「請執行 ollama pull qwen3.5:9b」） | 在命令提示字元執行 `ollama pull qwen3.5:9b`（約 6.6 GB），或重新執行 `setup.bat`；下載完再對影片按「重新分析」→「只重新找精華片段」。有設定 `GG_OLLAMA_MODEL` 的話，下載的是那個模型。 |
 | 「這次的候選依據」顯示 Ollama 版本太舊 | 需要 0.31.2 以上：執行 `winget upgrade --id Ollama.Ollama`，或到 [ollama.com](https://ollama.com/download) 下載最新版，再「只重新找精華片段」。 |

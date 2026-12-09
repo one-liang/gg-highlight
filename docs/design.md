@@ -248,7 +248,7 @@ tests/                   測試素材產生器、整合測試、e2e
 
 ### 啟動（`scripts/start.mjs`，`start.bat` 呼叫）
 
-1. 連接埠已經有 gg-highlight 在跑：只打開瀏覽器。
+1. 連接埠已經有 gg-highlight 在跑（`/api/system` 5 秒內有回應）：只打開瀏覽器，視窗留到按 Enter 或 15 秒後才關（`start.bat` 在結束代碼 0 時會直接關掉視窗）。連接埠被別的程式占用：Windows 上用 `netstat -ano`／`tasklist` 列出占用的程式（是 `node.exe` 才提示 `taskkill`），以代碼 1 結束，讓 `start.bat` 停下來顯示訊息。
 2. `node_modules` 不存在，或 `package.json`／`pnpm-lock.yaml`／`pnpm-workspace.yaml` 的內容和上次安裝時不同（`node_modules/.gg-install-stamp`，比內容不比修改時間）：先 `pnpm install --config.confirm-modules-purge=false`（`node_modules` 是另一個 pnpm 主版本裝的就直接重建，不停下來問 Y/n）。setup.bat 裝好之後第一次啟動也會確認一次。安裝失敗時不建置，請使用者看上面 pnpm 印出的錯誤訊息，並列出常見原因；找不到 pnpm 時請使用者執行 setup.bat。
 3. `app/`、`server/`、`shared/` 或設定檔變了（`.output/.gg-build-stamp`）：`pnpm build`。
 4. yt-dlp（沒有設定 `GG_YTDLP_CMD` 時，見下方）：`tools/bin/` 裡沒有就安裝；上次檢查超過 24 小時（或伺服器要求下次檢查）就更新；安裝後與伺服器要求的檢查後確認 yt-dlp 能執行（見下方）。失敗只顯示警告，照常啟動（只影響 YouTube）。

@@ -326,9 +326,76 @@ export function openBrowser(url, { platform = process.platform, log = console.lo
   }
 }
 
+/** PID listening on TCP `port` in `netstat -ano` output (Windows), or null. */
+export function listeningPid(netstatOutput, port) {
+  for (const line of String(netstatOutput ?? '').split(/\r?\n/)) {
+    const cols = line.trim().split(/\s+/)
+    if (cols.length < 5 || !/^TCP/i.test(cols[0])) continue
+    // A listening socket has no remote end: 0.0.0.0:0 or [::]:0. The state name is localized, so it is not read.
+    if (!cols[1].endsWith(`:${port}`) || !cols[2].endsWith(':0')) continue
+    const pid = cols[cols.length - 1]
+    if (/^\d+$/.test(pid) && Number(pid) > 0) return Number(pid)
+  }
+  return null
+}
+
+/** Image name in `tasklist /FO CSV /NH` output, e.g. node.exe, or null. */
+export function tasklistImage(output) {
+  const m = /^"([^"]+)","\d+"/m.exec(String(output ?? ''))
+  return m ? m[1] : null
+}
+
+/**
+ * The program listening on `port`: { pid, image } on Windows when netstat / tasklist can tell, else null.
+ * @param {number} port
+ * @param {{ platform?: NodeJS.Platform, run?: typeof runCommand }} [opts]
+ */
+export async function portOwner(port, { platform = process.platform, run = runCommand } = {}) {
+  if (platform !== 'win32') return null
+  const netstat = await run('netstat', ['-ano'], { platform, timeoutMs: 10_000 })
+  const pid = netstat.ok ? listeningPid(netstat.stdout, port) : null
+  if (pid === null) return null
+  const tasklist = await run('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { platform, timeoutMs: 10_000 })
+  return { pid, image: tasklist.ok ? tasklistImage(tasklist.stdout) : null }
+}
+
+/** What to print when another program holds the port, so gg-highlight cannot start. */
+export function portBusyMessage(port, owner) {
+  const lines = [`❌ 連接埠 ${port} 已經被其他程式使用，gg-highlight 沒辦法啟動。`]
+  if (owner) lines.push(`   占用的程式：${owner.image ?? '不知道名稱的程式'}（PID ${owner.pid}）`)
+  lines.push('   - 如果還有舊的 gg-highlight 黑色視窗開著，先把它關掉，再雙擊 start.bat。')
+  if (owner && /^node(\.exe)?$/i.test(owner.image ?? '')) {
+    lines.push(`   - 找不到那個視窗的話，它可能是沒關乾淨的 gg-highlight：在命令提示字元執行 taskkill /PID ${owner.pid} /F 結束它，或重新開機。`)
+  }
+  else {
+    lines.push('   - 找不到的話，重新開機通常就能解決。')
+  }
+  lines.push(`   - 也可以用環境變數 PORT 換一個連接埠（預設 ${DEFAULT_PORT}）。`)
+  return lines
+}
+
+/**
+ * Keeps a double-clicked console window open long enough to read the last message: until Enter
+ * or `seconds` pass. Does nothing without a terminal (tests, pipes).
+ */
+export function holdWindow(seconds, { stdin = process.stdin, log = console.log } = {}) {
+  if (!stdin.isTTY) return Promise.resolve()
+  log(`   （按 Enter 關閉這個視窗，或 ${seconds} 秒後自動關閉）`)
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      stdin.off('data', done)
+      stdin.pause()
+      resolve()
+    }
+    const timer = setTimeout(done, seconds * 1000)
+    stdin.on('data', done)
+  })
+}
+
 /**
  * Runs the whole launch sequence and resolves with the process exit code.
- * @param {{ root?: string, argv?: string[], env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, log?: (msg: string) => void, readyTimeoutMs?: number }} [opts]
+ * @param {{ root?: string, argv?: string[], env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, log?: (msg: string) => void, readyTimeoutMs?: number, stdin?: NodeJS.ReadStream }} [opts]
  */
 export async function main({
   root = projectRoot,
@@ -337,6 +404,7 @@ export async function main({
   platform = process.platform,
   log = msg => console.log(msg),
   readyTimeoutMs = READY_TIMEOUT_MS,
+  stdin = process.stdin,
 } = {}) {
   const args = parseArgs(argv)
   if (args.help) {
@@ -363,13 +431,15 @@ export async function main({
   const baseUrl = `http://${urlHost(address.host)}:${address.port}`
 
   if (await isPortOpen(urlHost(address.host), address.port)) {
-    if (await probeServer(`${baseUrl}/api/system`, 3000)) {
-      log(`✅ gg-highlight 已經在執行中：${baseUrl}`)
+    // start.bat closes the window at once on exit code 0, so neither message may vanish before it is read.
+    if (!(await probeServer(`${baseUrl}/api/system`, 5000))) {
+      for (const line of portBusyMessage(address.port, await portOwner(address.port, { platform }))) log(line)
+      return 1
     }
-    else {
-      log(`⚠️ 連接埠 ${address.port} 已經被其他程式使用。如果打開的不是 gg-highlight，請關閉那個程式，或用環境變數 PORT 換一個連接埠。`)
-    }
+    log(`✅ gg-highlight 已經在執行中：${baseUrl}`)
+    log('   不用再啟動一次。瀏覽器沒有自動打開的話，請自己打開上面的網址；要重新啟動，先關掉原本的 gg-highlight 黑色視窗。')
     if (args.open) openBrowser(baseUrl, { platform, log })
+    await holdWindow(15, { stdin, log })
     return 0
   }
 
