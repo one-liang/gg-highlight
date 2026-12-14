@@ -377,27 +377,8 @@ export function portBusyMessage(port, owner) {
 }
 
 /**
- * Keeps a double-clicked console window open long enough to read the last message: until Enter
- * or `seconds` pass. Does nothing without a terminal (tests, pipes).
- */
-export function holdWindow(seconds, { stdin = process.stdin, log = console.log } = {}) {
-  if (!stdin.isTTY) return Promise.resolve()
-  log(`   （按 Enter 關閉這個視窗，或 ${seconds} 秒後自動關閉）`)
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer)
-      stdin.off('data', done)
-      stdin.pause()
-      resolve()
-    }
-    const timer = setTimeout(done, seconds * 1000)
-    stdin.on('data', done)
-  })
-}
-
-/**
  * Runs the whole launch sequence and resolves with the process exit code.
- * @param {{ root?: string, argv?: string[], env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, log?: (msg: string) => void, readyTimeoutMs?: number, stdin?: NodeJS.ReadStream }} [opts]
+ * @param {{ root?: string, argv?: string[], env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, log?: (msg: string) => void, readyTimeoutMs?: number }} [opts]
  */
 export async function main({
   root = projectRoot,
@@ -406,7 +387,6 @@ export async function main({
   platform = process.platform,
   log = msg => console.log(msg),
   readyTimeoutMs = READY_TIMEOUT_MS,
-  stdin = process.stdin,
 } = {}) {
   const args = parseArgs(argv)
   if (args.help) {
@@ -433,7 +413,6 @@ export async function main({
   const baseUrl = `http://${urlHost(address.host)}:${address.port}`
 
   if (await isPortOpen(urlHost(address.host), address.port)) {
-    // start.bat closes the window at once on exit code 0, so neither message may vanish before it is read.
     if (!(await probeServer(`${baseUrl}/api/system`, 5000))) {
       for (const line of portBusyMessage(address.port, await portOwner(address.port, { platform }))) log(line)
       return 1
@@ -441,7 +420,6 @@ export async function main({
     log(`✅ gg-highlight 已經在執行中：${baseUrl}`)
     log('   不用再啟動一次。瀏覽器沒有自動打開的話，請自己打開上面的網址；要重新啟動，先關掉原本的 gg-highlight 黑色視窗。')
     if (args.open) openBrowser(baseUrl, { platform, log })
-    await holdWindow(15, { stdin, log })
     return 0
   }
 

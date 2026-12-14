@@ -12,11 +12,15 @@ if errorlevel 1 (
   exit /b 1
 )
 
-node scripts\start.mjs %*
-if errorlevel 1 (
-  echo.
+rem call: if node on PATH is a .cmd or .bat shim, control still comes back here.
+call node scripts\start.mjs %*
+set "GG_START_EXIT=%ERRORLEVEL%"
+
+rem Always stop before the window closes, so a message from a quick exit can be read.
+echo.
+if not "%GG_START_EXIT%"=="0" (
   echo gg-highlight 沒有正常結束，請看上面的訊息。
   echo 可以執行 node scripts\doctor.mjs 檢查環境。
-  pause
-  exit /b 1
 )
+pause
+exit /b %GG_START_EXIT%

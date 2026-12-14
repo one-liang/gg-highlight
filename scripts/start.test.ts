@@ -12,7 +12,6 @@ import {
   buildStatus,
   computeBuildStamp,
   computeInstallStamp,
-  holdWindow,
   INSTALL_STAMP_FILE,
   installFailureMessage,
   installStatus,
@@ -683,32 +682,5 @@ describe('port owner (Windows)', () => {
     const unknown = portBusyMessage(3939, null).join('\n')
     expect(unknown).toMatch(/連接埠 3939 已經被其他程式使用/)
     expect(unknown).not.toMatch(/占用的程式/)
-  })
-})
-
-describe('holdWindow', () => {
-  it('returns at once without a terminal', async () => {
-    const lines: string[] = []
-    await holdWindow(15, { stdin: { isTTY: false } as unknown as NodeJS.ReadStream, log: l => lines.push(l) })
-    expect(lines).toEqual([])
-  })
-
-  it('waits for Enter, or for the time to pass', async () => {
-    const { EventEmitter } = await import('node:events')
-    const fakeStdin = () => Object.assign(new EventEmitter(), { isTTY: true, pause() {} }) as unknown as NodeJS.ReadStream
-    const lines: string[] = []
-    const stdin = fakeStdin()
-    let done = false
-    const held = holdWindow(15, { stdin, log: l => lines.push(l) }).then(() => { done = true })
-    await new Promise(resolve => setTimeout(resolve, 20))
-    expect(done).toBe(false)
-    expect(lines.join('\n')).toMatch(/按 Enter 關閉這個視窗，或 15 秒後自動關閉/)
-    stdin.emit('data', '\n')
-    await held
-    expect(stdin.listenerCount('data')).toBe(0)
-
-    const started = Date.now()
-    await holdWindow(0.05, { stdin: fakeStdin(), log: () => {} })
-    expect(Date.now() - started).toBeGreaterThanOrEqual(40)
   })
 })

@@ -145,8 +145,11 @@ describe('bat entry points', () => {
     const text = read('start.bat').toString('utf8')
     expect(text).toMatch(/where node/)
     expect(text).toContain('setup.bat')
-    expect(text).toContain('node scripts\\start.mjs %*')
-    expect(text).toMatch(/pause/)
+    // call: a node.cmd shim on PATH would otherwise end start.bat before its pause.
+    expect(text).toContain('call node scripts\\start.mjs %*')
+    // Pauses on every exit, not only on errors: an exit with code 0 must not close the window unread.
+    const tail = text.slice(text.indexOf('call node scripts'))
+    expect(tail).toMatch(/^pause\r\nexit \/b %GG_START_EXIT%\r\n$/m)
   })
 
   it('setup.bat runs setup.ps1 with a bypassed execution policy, then pauses', () => {
