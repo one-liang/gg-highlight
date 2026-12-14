@@ -300,7 +300,9 @@ export function browserCommand(url, platform = process.platform, env = process.e
   if (!/^https?:\/\/[A-Za-z0-9.:[\]/-]+$/.test(url)) throw new Error(`Refusing to open unexpected URL: ${url}`)
   if (platform === 'win32') {
     // Same quoting Node uses for shell: true: cmd /d /s /c "start "" "url"".
-    return { command: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"start "" "${url}""`], options: { windowsVerbatimArguments: true } }
+    // Detached: Node on Windows kills its other children when it exits, and start.mjs exits right after
+    // opening the browser when gg-highlight is already running, before cmd.exe got to run `start`.
+    return { command: env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', `"start "" "${url}""`], options: { windowsVerbatimArguments: true, detached: true } }
   }
   if (platform === 'darwin') return { command: 'open', args: [url], options: { detached: true } }
   return { command: 'xdg-open', args: [url], options: { detached: true } }

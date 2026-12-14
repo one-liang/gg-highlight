@@ -254,7 +254,7 @@ describe('settings', () => {
     expect(browserCommand(url, 'win32', {})).toEqual({
       command: 'cmd.exe',
       args: ['/d', '/s', '/c', `"start "" "${url}""`],
-      options: { windowsVerbatimArguments: true },
+      options: { windowsVerbatimArguments: true, detached: true },
     })
     expect(browserCommand(url, 'darwin').command).toBe('open')
     expect(browserCommand(url, 'linux')).toMatchObject({ command: 'xdg-open', args: [url] })
