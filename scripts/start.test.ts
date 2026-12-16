@@ -16,11 +16,15 @@ import {
   installFailureMessage,
   installStatus,
   isPortOpen,
+  listeningPid,
   listenAddress,
   listStampFiles,
   parseArgs,
   PNPM_INSTALL_ARGS,
+  portBusyMessage,
+  portOwner,
   probeServer,
+  tasklistImage,
   serverEnv,
   STAMP_FILE,
   stopExitCode,
@@ -249,7 +253,7 @@ describe('settings', () => {
     expect(browserCommand(url, 'win32', {})).toEqual({
       command: 'cmd.exe',
       args: ['/d', '/s', '/c', `"start "" "${url}""`],
-      options: { windowsVerbatimArguments: true },
+      options: { windowsVerbatimArguments: true, detached: true },
     })
     expect(browserCommand(url, 'darwin').command).toBe('open')
     expect(browserCommand(url, 'linux')).toMatchObject({ command: 'xdg-open', args: [url] })
@@ -441,6 +445,25 @@ describe.skipIf(process.platform === 'win32')('main (fake project)', () => {
     }
   })
 
+  it('fails with a readable message when another program holds the port', async () => {
+    await fakeRoot(true)
+    // Accepts connections but never answers HTTP, like a hung server.
+    const sockets = new Set<import('node:net').Socket>()
+    const server = (await import('node:net')).createServer(socket => sockets.add(socket))
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const port = (server.address() as AddressInfo).port
+    try {
+      const run = launch(tmp, { PORT: String(port), GG_TEST_MARKER: path.join(tmp, 'm') })
+      expect(await run.exit).toBe(1)
+      expect(run.output()).toMatch(new RegExp(`連接埠 ${port} 已經被其他程式使用，gg-highlight 沒辦法啟動`))
+      expect(run.output()).not.toMatch(/啟動伺服器/)
+    }
+    finally {
+      for (const socket of sockets) socket.destroy()
+      await new Promise(resolve => server.close(resolve))
+    }
+  }, 20_000)
+
   it('reports a server that exits on its own with its exit code', async () => {
     await fakeRoot(true)
     const run = launch(tmp, { PORT: String(await freePort()), GG_TEST_EXIT: '3', GG_TEST_MARKER: path.join(tmp, 'm') })
@@ -606,5 +629,58 @@ describe.skipIf(process.platform === 'win32')('main (fake project)', () => {
     run.child.kill('SIGTERM')
     expect(await run.exit).toBe(0)
     expect(existsSync(path.join(tmp, INSTALL_STAMP_FILE))).toBe(true)
+  })
+})
+
+describe('port owner (Windows)', () => {
+  const NETSTAT = [
+    '',
+    'Active Connections',
+    '',
+    '  Proto  Local Address          Foreign Address        State           PID',
+    '  TCP    127.0.0.1:3939         127.0.0.1:51234        ESTABLISHED     4321',
+    '  TCP    0.0.0.0:13939          0.0.0.0:0              LISTENING       999',
+    '  TCP    127.0.0.1:3939         0.0.0.0:0              LISTENING       1234',
+    '  TCP    [::]:3939              [::]:0                 LISTENING       5678',
+    '  UDP    0.0.0.0:3939           *:*                                    777',
+    '',
+  ].join('\r\n')
+
+  it('finds the listening PID without reading the localized state name', () => {
+    expect(listeningPid(NETSTAT, 3939)).toBe(1234)
+    expect(listeningPid(NETSTAT.replace(/LISTENING/g, '接聽'), 3939)).toBe(1234)
+    expect(listeningPid(NETSTAT.split('\r\n').filter(l => !l.includes('127.0.0.1:3939 ')).join('\n'), 3939)).toBe(5678)
+    expect(listeningPid(NETSTAT, 4000)).toBeNull()
+    expect(listeningPid('', 3939)).toBeNull()
+  })
+
+  it('reads the image name from tasklist CSV output', () => {
+    expect(tasklistImage('"node.exe","1234","Console","1","52,340 K"\r\n')).toBe('node.exe')
+    expect(tasklistImage('資訊: 沒有執行中的工作符合指定的準則。\r\n')).toBeNull()
+  })
+
+  it('asks netstat, then tasklist, only on Windows', async () => {
+    const calls: string[][] = []
+    const run = (async (command: string, args: string[] = []) => {
+      calls.push([command, ...args])
+      const stdout = command === 'netstat' ? NETSTAT : '"node.exe","1234","Console","1","52,340 K"'
+      return { ok: true, code: 0, stdout, stderr: '', notFound: false, timedOut: false, error: null }
+    }) as never
+    expect(await portOwner(3939, { platform: 'win32', run })).toEqual({ pid: 1234, image: 'node.exe' })
+    expect(calls).toEqual([['netstat', '-ano'], ['tasklist', '/FI', 'PID eq 1234', '/FO', 'CSV', '/NH']])
+    expect(await portOwner(3939, { platform: 'linux', run })).toBeNull()
+    expect(calls).toHaveLength(2)
+  })
+
+  it('suggests taskkill only for a node process', () => {
+    const node = portBusyMessage(3939, { pid: 1234, image: 'node.exe' }).join('\n')
+    expect(node).toMatch(/占用的程式：node\.exe（PID 1234）/)
+    expect(node).toMatch(/taskkill \/PID 1234 \/F/)
+    const other = portBusyMessage(3939, { pid: 42, image: 'svchost.exe' }).join('\n')
+    expect(other).toMatch(/svchost\.exe（PID 42）/)
+    expect(other).not.toMatch(/taskkill/)
+    const unknown = portBusyMessage(3939, null).join('\n')
+    expect(unknown).toMatch(/連接埠 3939 已經被其他程式使用/)
+    expect(unknown).not.toMatch(/占用的程式/)
   })
 })

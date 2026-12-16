@@ -32,6 +32,8 @@ $MinPnpmVersion = [version]'10.5.0'
 # Default Ollama model for the transcript signal. Same as DEFAULT_OLLAMA_MODEL in server/lib/llm/types.ts and scripts/doctor.mjs.
 $DefaultOllamaModel = 'qwen3.5:9b'
 $DefaultOllamaModelSize = '約 6.6 GB'
+# Same as DEFAULT_OLLAMA_URL in server/lib/llm/types.ts and scripts/doctor.mjs.
+$DefaultOllamaUrl = 'http://127.0.0.1:11434'
 $AsrModels = @(
   @{ Id = 'SoybeanMilk/faster-whisper-Breeze-ASR-25'; Name = '中文模型 Breeze-ASR-25（約 3 GB）' },
   @{ Id = 'deepdml/faster-whisper-large-v3-turbo-ct2'; Name = '英文模型 Whisper large-v3-turbo（約 1.6 GB）' }
@@ -163,16 +165,57 @@ function Get-OllamaModelKey([string]$Name) {
   return $key + ':latest'
 }
 
-# True when the first column of ollama list names the model. Like ollama pull, ollama list starts the Ollama app when it is not running.
-function Test-OllamaModel([string]$Model) {
+# 'yes' or 'no' for whether the Ollama server at $Url has the model, 'down' when it does not answer.
+# Asks the server directly instead of capturing ollama list: when Ollama is not running, the ollama
+# command starts the Ollama app with the output handles of this window, so the capture would wait until
+# the app exits, which looks like setup hanging.
+function Get-OllamaModelState([string]$Url, [string]$Model) {
+  $ProgressPreference = 'SilentlyContinue'
+  try {
+    $tags = Invoke-RestMethod -Uri ($Url + '/api/tags') -TimeoutSec 5 -UseBasicParsing
+  }
+  catch {
+    return 'down'
+  }
   $wanted = Get-OllamaModelKey $Model
-  $lines = & ollama list 2>$null
-  if ($LASTEXITCODE -ne 0) { return $false }
-  foreach ($line in @($lines)) {
-    $name = ("$line".Trim() -split '\s+')[0]
-    if ($name -and ((Get-OllamaModelKey $name) -eq $wanted)) { return $true }
+  foreach ($entry in @($tags.models)) {
+    if ($entry -and $entry.name -and ((Get-OllamaModelKey $entry.name) -eq $wanted)) { return 'yes' }
+  }
+  return 'no'
+}
+
+# Starts the Ollama app in the background, as the ollama command would, but detached from this window.
+function Start-OllamaApp {
+  $dirs = @()
+  $cli = Get-Command 'ollama' -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($cli -and $cli.Source) { $dirs += (Split-Path -Parent $cli.Source) }
+  if ($env:LOCALAPPDATA) {
+    $dirs += (Join-Path $env:LOCALAPPDATA 'Programs\Ollama')
+    $dirs += (Join-Path $env:LOCALAPPDATA 'Ollama')
+  }
+  foreach ($dir in $dirs) {
+    $app = Join-Path $dir 'ollama app.exe'
+    if (Test-Path -LiteralPath $app) {
+      Start-Process -FilePath $app -ArgumentList '--hide', '--fast-startup'
+      return $true
+    }
+  }
+  if ($cli -and $cli.Source) {
+    Start-Process -FilePath $cli.Source -ArgumentList 'serve' -WindowStyle Hidden
+    return $true
   }
   return $false
+}
+
+# Polls Get-OllamaModelState until the server answers or $Seconds pass.
+function Wait-OllamaModelState([string]$Url, [string]$Model, [int]$Seconds) {
+  $deadline = (Get-Date).AddSeconds($Seconds)
+  while ($true) {
+    $state = Get-OllamaModelState $Url $Model
+    if ($state -ne 'down') { return $state }
+    if ((Get-Date) -ge $deadline) { return 'down' }
+    Start-Sleep -Seconds 1
+  }
 }
 
 Write-Host '=================================================='
@@ -362,9 +405,22 @@ elseif ($SkipModels) {
   Write-Info '下載之前，自動找精華只會用音量。'
 }
 else {
-  # The ollama CLI talks to OLLAMA_HOST; point it at the same server the app uses.
-  if ($OllamaUrl.Length -gt 0) { $env:OLLAMA_HOST = $OllamaUrl }
-  if (Test-OllamaModel $OllamaModel) {
+  $OllamaServer = $DefaultOllamaUrl
+  if ($OllamaUrl.Length -gt 0) {
+    $OllamaServer = $OllamaUrl.TrimEnd('/')
+    # The ollama CLI talks to OLLAMA_HOST; point it at the same server the app uses.
+    $env:OLLAMA_HOST = $OllamaUrl
+  }
+  $modelState = Get-OllamaModelState $OllamaServer $OllamaModel
+  # Only the local default server is ours to start; another GG_OLLAMA_URL belongs to the user.
+  if (($modelState -eq 'down') -and ($OllamaServer -eq $DefaultOllamaUrl)) {
+    Write-Info 'Ollama 還沒啟動，幫你在背景打開（最多等 30 秒）…'
+    if (Start-OllamaApp) { $modelState = Wait-OllamaModelState $OllamaServer $OllamaModel 30 }
+  }
+  if ($modelState -eq 'down') {
+    Add-Note ('連不到 Ollama（' + $OllamaServer + '），沒有檢查 ' + $OllamaModel + ' 模型，自動找精華會先只用音量。請從開始功能表打開 Ollama 後重新執行 setup.bat，或在命令提示字元執行 ollama pull ' + $OllamaModel + '。')
+  }
+  elseif ($modelState -eq 'yes') {
     Write-Ok ($OllamaModel + ' 已下載')
   }
   else {
