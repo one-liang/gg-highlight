@@ -1,0 +1,4 @@
+interface:
+  display_name: "雲端派工與驗收"
+  short_description: "協調雲端專案分工，逐條檢查驗收證據，彙整進度及交接資訊"
+  default_prompt: "請用 $cloud-delivery 根據我的需求拆解工作，驗證結果，並用繁體中文彙報。"
